@@ -50,5 +50,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Unable to record MSYS2 dependency versions' }
 $packages | Set-Content -LiteralPath (Join-Path $notices 'MSYS2-packages.txt') -Encoding UTF8
 $licenses = Join-Path $DependencyPrefix 'share/licenses'
 if (Test-Path -LiteralPath $licenses) { Copy-Item -LiteralPath $licenses -Destination (Join-Path $notices 'MSYS2-licenses') -Recurse }
+$tarExe = Join-Path $env:SystemRoot 'System32/tar.exe'
+& $Python (Join-Path $PSScriptRoot 'Collect-SupplementalNotices.py') --inventory (Join-Path $notices 'PAYLOAD-INVENTORY.json') --notices $notices --tar $tarExe
+if ($LASTEXITCODE -ne 0) { throw 'Supplemental dependency notices failed; installer not compiled' }
 Copy-Item -LiteralPath (Join-Path $root 'installer/THIRD_PARTY.txt') -Destination $notices
 & (Join-Path $PSScriptRoot 'Compile-Installer.ps1') -Architecture $Architecture -ISCC $ISCC -Version $version -Stamp $Stamp

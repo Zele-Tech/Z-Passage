@@ -13,3 +13,17 @@ The build compiles the integrated `engine-source/` tree, the WinUI 3 Manager and
 - The normal Windows build runs C# contract tests and native engine checks; do not bypass them. Verify actual ARM64/x64 installation, upgrade and runtime on Windows before distribution.
 
 `python tools/Pack-InstallerSource.py --output <new-archive.zip>` creates the corresponding public source package, excluding private development records and local settings. The installer embeds this package, so rebuild installers from the exact source intended for publication. See [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) before publishing.
+
+
+## Supplemental native dependency notices (V1.00.12)
+
+For this release, the owner verified the 19 MSYS2 source archives and detached
+signatures. Place the exact archives and signatures in a `Dependency-Sources`
+directory next to the project directory, or set `ZPASSAGE_DEPENDENCY_SOURCES`
+to its path. The installer step checks the recorded hashes and extracts upstream
+notices for GMP, GnuTLS, Nettle, libidn2 and p11-kit. Changed package versions
+or missing sources stop packaging. This is not a complete license approval.
+
+For official builds with Google synchronization, restore the existing Desktop
+OAuth configuration locally as `credentials/google-oauth.production.json`.
+Do not commit it. Keep the original signing key separately.

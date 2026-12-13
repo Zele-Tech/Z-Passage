@@ -32,6 +32,8 @@ class PublishAutomationTests(unittest.TestCase):
             with ZipFile(source, 'w') as z: z.write(root/'README.md', 'source/README.md')
             original = publisher.git_bytes
             def local_git(*args):
+                # Simulate the MSYS native-process argument limitation.
+                self.assertFalse(any('{' in arg or '}' in arg for arg in args))
                 if args == ('remote', 'get-url', 'origin'):
                     return b'https://github.com/Zele-Tech/Z-Passage.git\n'
                 return original(*args)
@@ -39,6 +41,9 @@ class PublishAutomationTests(unittest.TestCase):
                 publisher.verify_git(source, 'v1.0.12', sync=True)
                 publisher.verify_git(source, 'v1.0.12')
                 self.assertEqual(set(publisher.commit_blobs('HEAD')), {'README.md'})
+                git('tag', '-a', 'v1.0.12-annotated', '-m', 'Fixture')
+                git('push', 'origin', 'refs/tags/v1.0.12-annotated')
+                publisher.verify_git(source, 'v1.0.12-annotated')
                 git('add', 'private.txt')
                 with self.assertRaises(ValueError): publisher.verify_git(source, 'v1.0.13', sync=True)
 

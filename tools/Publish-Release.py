@@ -95,6 +95,9 @@ def commit_blobs(ref):
 
 def verify_git(source, tag, sync=False):
     expected = source_blobs(source)
+    # Use a fully qualified ref and brace-free arguments: MSYS Git can
+    # expand revision braces when launched by a native Windows process.
+    tag_ref = 'refs/tags/' + tag
     origin = git_bytes('remote', 'get-url', 'origin').decode().strip()
     if origin != 'https://github.com/Zele-Tech/Z-Passage.git':
         raise ValueError('Unexpected Git remote; publication refused')
@@ -108,8 +111,8 @@ def verify_git(source, tag, sync=False):
         if git_bytes('diff', '--cached', '--name-only', '-z'):
             raise ValueError('Review or unstage existing staged changes first')
         # Refuse a pre-existing tag with a different source before changing main.
-        old = captured('git', '-C', ROOT, 'rev-parse', '--verify', 'refs/tags/' + tag)
-        if old.returncode == 0 and commit_blobs(tag) != expected:
+        old = captured('git', '-C', ROOT, 'rev-parse', '--verify', tag_ref)
+        if old.returncode == 0 and commit_blobs(tag_ref) != expected:
             raise ValueError('Existing local tag has different source')
         paths = sorted(expected)
         for start in range(0, len(paths), 40):
@@ -130,16 +133,16 @@ def verify_git(source, tag, sync=False):
             raise ValueError('Commit does not match source archive')
         if old.returncode != 0:
             run('git', '-C', ROOT, 'tag', tag)
-        if git_bytes('rev-parse', tag + '^{commit}') != git_bytes('rev-parse', 'HEAD'):
+        if git_bytes('rev-list', '-1', tag_ref) != git_bytes('rev-parse', 'HEAD'):
             raise ValueError('Tag does not identify HEAD')
         # Atomic Git push; a conflicting tag or non-fast-forward main aborts both.
-        run('git', '-C', ROOT, 'push', '--atomic', 'origin', 'HEAD:refs/heads/main', 'refs/tags/' + tag)
-    if commit_blobs(tag) != expected:
+        run('git', '-C', ROOT, 'push', '--atomic', 'origin', 'HEAD:refs/heads/main', tag_ref)
+    if commit_blobs(tag_ref) != expected:
         raise ValueError('Tagged source does not match the reviewed archive')
-    local = git_bytes('rev-parse', tag + '^{commit}').decode().strip()
-    remote = git_bytes('ls-remote', '--tags', 'origin', 'refs/tags/' + tag, 'refs/tags/' + tag + '^{}').decode().splitlines()
+    local = git_bytes('rev-list', '-1', tag_ref).decode().strip()
+    remote = git_bytes('ls-remote', '--tags', 'origin').decode().splitlines()
     refs = {line.split()[1]: line.split()[0] for line in remote if line.split()}
-    if refs.get('refs/tags/' + tag + '^{}', refs.get('refs/tags/' + tag)) != local:
+    if refs.get(tag_ref + '^{}', refs.get(tag_ref)) != local:
         raise ValueError('Remote Git tag does not match the reviewed source commit')
 
 
