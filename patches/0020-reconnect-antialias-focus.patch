@@ -1,0 +1,163 @@
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -53,6 +53,7 @@
+ #include <FL/Fl_Button.H>
+ #include "PlcRetryText.h"
+ #include "PlcRetryPresentation.h"
++#include "PlcReconnectPaint.h"
+ #include <FL/Fl_Image_Surface.H>
+ #include <FL/Fl_Scrollbar.H>
+ #include <FL/fl_draw.H>
+@@ -253,6 +254,40 @@
+ }
+ #endif
+ 
++// Keep FLTK's native keyboard, pointer, callback and focus handling. Only
++// replace its legacy dotted focus drawing. The buffer stays private to this UI.
++class PlcReconnectButton : public Fl_Button {
++public:
++  PlcReconnectButton(bool primary) : Fl_Button(0,0,1,1), primary(primary) {}
++protected:
++  void draw() override {
++    const bool focused=Fl::focus()==this && Fl::visible_focus();
++    const plc::RetryRgb bg={24,30,36};
++    const plc::RetryRgb fill=value() ? plc::RetryRgb{35,84,77} :
++      primary ? (hovered ? plc::RetryRgb{43,128,113} : plc::RetryRgb{29,104,92}) :
++      (hovered ? plc::RetryRgb{62,75,80} : plc::RetryRgb{48,59,64});
++    const plc::RetryRgb border=focused ? plc::RetryRgb{137,219,202} :
++      primary ? plc::RetryRgb{77,169,150} : plc::RetryRgb{74,87,92};
++    auto pixels=plc::retryButtonFace(w(),h(),bg,fill,border,focused);
++    if(!pixels.empty()) fl_draw_image(pixels.data(),x(),y(),w(),h(),3);
++    else { fl_color(fl_rgb_color(fill.r,fill.g,fill.b)); fl_rectf(x(),y(),w(),h()); }
++    draw_label(x(),y(),w(),h());
++  }
++  int handle(int event) override {
++    if(event==FL_ENTER || event==FL_LEAVE) {
++      hovered=event==FL_ENTER;
++      Fl_Button::handle(event);
++      redraw();
++      return 1;
++    }
++    const int handled=Fl_Button::handle(event);
++    if(event==FL_FOCUS || event==FL_UNFOCUS) redraw();
++    return handled;
++  }
++private:
++  bool primary, hovered=false;
++};
++
+ DesktopWindow::DesktopWindow(int w, int h, CConn* cc_,
+                              const std::string& targetName)
+   : Fl_Window(w, h), cc(cc_), viewportGroup(nullptr),
+@@ -286,13 +321,13 @@
+   group->end();
+ 
+   if (plcPersistentWindow) {
+-    retryButton = new Fl_Button(0, 0, 1, 1);
++    retryButton = new PlcReconnectButton(false);
+     retryButton->hide();
+     retryButton->callback([](Fl_Widget*, void* data) {
+       (void)data;
+       toggle_plc_retry();
+     }, this);
+-    retryNowButton = new Fl_Button(0, 0, 1, 1);
++    retryNowButton = new PlcReconnectButton(true);
+     retryNowButton->hide();
+     retryNowButton->callback([](Fl_Widget*, void*) { plc_retry_now(); });
+     for (auto* button : {retryButton, retryNowButton}) {
+@@ -1095,15 +1130,11 @@
+     }
+     if (waiting) {
+       const int x=(w()-diameter)/2, y=cy-diameter/2-4;
+-      // Filled sectors rather than a wide fl_arc pen: Win32/GDI arc drawing
+-      // can ignore pen thickness. Cut out the centre for a consistent annulus.
++      // Subpixel coverage keeps the 10% ring width and removes GDI pie jaggies.
+       const int ringWidth=std::max(2,diameter/10);
+-      fl_color(fl_rgb_color(57,70,75)); fl_pie(x,y,diameter,diameter,0,360);
+-      fl_color(fl_rgb_color(77,169,150));
+-      if (retryFraction>=1) fl_pie(x,y,diameter,diameter,0,360);
+-      else if (retryFraction>0) fl_pie(x,y,diameter,diameter,90,90+360*retryFraction);
+-      fl_color(fl_rgb_color(24,30,36));
+-      fl_pie(x+ringWidth,y+ringWidth,diameter-2*ringWidth,diameter-2*ringWidth,0,360);
++      auto pixels=plc::retryRing(diameter,ringWidth,retryFraction,
++                                 {24,30,36},{57,70,75},{77,169,150});
++      if(!pixels.empty()) fl_draw_image(pixels.data(),x,y,diameter,diameter,3);
+       line(std::to_string(retrySecondsLeft),y+diameter/4,diameter/2,std::max(12,diameter/3),FL_WHITE,true);
+       line(text(RT::Seconds),y+diameter*2/3,diameter/4,13,muted);
+       line(text(RT::Next),cy+diameter/2+4,30,14,muted);
+--- /dev/null
++++ b/vncviewer/PlcReconnectPaint.h
+@@ -0,0 +1,73 @@
++// GPL-2.0-or-later. Local reconnect presentation; no FLTK or network dependency.
++#pragma once
++#include <algorithm>
++#include <cmath>
++#include <vector>
++
++namespace plc {
++struct RetryRgb { unsigned char r,g,b; };
++inline RetryRgb retryBlend(RetryRgb a, RetryRgb b, int n, int total)
++{
++  return {static_cast<unsigned char>((a.r*(total-n)+b.r*n+total/2)/total),
++          static_cast<unsigned char>((a.g*(total-n)+b.g*n+total/2)/total),
++          static_cast<unsigned char>((a.b*(total-n)+b.b*n+total/2)/total)};
++}
++inline void retryPixel(std::vector<unsigned char>& pixels, size_t i, RetryRgb c)
++{ pixels[i]=c.r; pixels[i+1]=c.g; pixels[i+2]=c.b; }
++
++// 4x4 subpixel coverage, rendered at the actual FLTK drawing size. The
++// countdown starts at 12 o'clock and extends counterclockwise, as before.
++inline std::vector<unsigned char> retryRing(int diameter, int thickness, double fraction,
++    RetryRgb bg, RetryRgb track, RetryRgb accent)
++{
++  if (diameter <= 0 || diameter > 1024) return {};
++  const double outer=diameter/2.0;
++  const double inner=std::max(0.0,outer-std::max(1,thickness));
++  fraction=!(fraction>0) ? 0 : std::min(1.0,fraction);
++  const double angle=fraction*6.2831853071795864769;
++  const double endU=std::sin(angle), endV=std::cos(angle);
++  std::vector<unsigned char> pixels(static_cast<size_t>(diameter)*diameter*3);
++  for(int y=0;y<diameter;++y) for(int x=0;x<diameter;++x) {
++    int ring=0, active=0;
++    for(int sy=0;sy<4;++sy) for(int sx=0;sx<4;++sx) {
++      const double u=outer-(x+(sx+0.5)/4), v=outer-(y+(sy+0.5)/4);
++      const double r2=u*u+v*v;
++      if(r2<inner*inner || r2>outer*outer) continue;
++      ++ring;
++      const bool first=u>=0, last=u*endV-v*endU<=0;
++      if(fraction>=1 || (fraction>0 && (fraction<=0.5 ? first&&last : first||last))) ++active;
++    }
++    RetryRgb color=ring ? retryBlend(bg,retryBlend(track,accent,active,ring),ring,16) : bg;
++    retryPixel(pixels,(static_cast<size_t>(y)*diameter+x)*3,color);
++  }
++  return pixels;
++}
++
++inline bool retryInsideRounded(double x,double y,double w,double h,double radius)
++{
++  if(x<0 || y<0 || x>=w || y>=h) return false;
++  radius=std::max(0.0,std::min(radius,std::min(w,h)/2));
++  const double dx=std::max(0.0,std::max(radius-x,x-(w-radius)));
++  const double dy=std::max(0.0,std::max(radius-y,y-(h-radius)));
++  return dx*dx+dy*dy<=radius*radius;
++}
++inline std::vector<unsigned char> retryButtonFace(int w,int h,RetryRgb bg,RetryRgb fill,RetryRgb border,bool focus)
++{
++  if(w<=0 || h<=0 || w>1024 || h>256) return {};
++  const double radius=6;
++  const int inset=focus ? 2 : 1;
++  std::vector<unsigned char> pixels(static_cast<size_t>(w)*h*3);
++  for(int y=0;y<h;++y) for(int x=0;x<w;++x) {
++    int outer=0, inner=0;
++    for(int sy=0;sy<4;++sy) for(int sx=0;sx<4;++sx) {
++      const double px=x+(sx+0.5)/4, py=y+(sy+0.5)/4;
++      if(!retryInsideRounded(px,py,w,h,radius)) continue;
++      ++outer;
++      if(retryInsideRounded(px-inset,py-inset,w-2*inset,h-2*inset,radius-inset)) ++inner;
++    }
++    const RetryRgb color=outer ? retryBlend(bg,retryBlend(border,fill,inner,outer),outer,16) : bg;
++    retryPixel(pixels,(static_cast<size_t>(y)*w+x)*3,color);
++  }
++  return pixels;
++}
++}

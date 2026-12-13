@@ -1,0 +1,295 @@
+--- a/vncviewer/parameters.cxx
++++ b/vncviewer/parameters.cxx
+@@ -100,6 +100,8 @@
+ 
+ core::StringParameter
+   plcProtectedPasswordPath("PLCProtectedPasswordPath", "Current-user DPAPI credential file", "");
++core::StringParameter
++  plcCredentialTarget("PLCCredentialTarget", "Profile endpoint for authenticated password storage", "");
+ 
+ core::StringParameter
+   plcProfileName("PLCProfileName", "Saved PLC profile name", "");
+--- a/vncviewer/parameters.h
++++ b/vncviewer/parameters.h
+@@ -79,7 +79,7 @@
+ extern core::BoolParameter reconnectOnError;
+ extern core::BoolParameter plcPersistentWindow;
+ extern core::StringParameter plcPreviewPath;
+-extern core::StringParameter plcProtectedPasswordPath;
++extern core::StringParameter plcProtectedPasswordPath, plcCredentialTarget;
+ extern core::StringParameter plcProfileName;
+ extern core::StringParameter plcProfileId;
+ extern core::StringParameter plcDiagnosticsPath;
+--- a/vncviewer/UserDialog.h
++++ b/vncviewer/UserDialog.h
+@@ -34,10 +34,16 @@
+   bool showMsgBox(rfb::MsgBoxFlags flags, const char* title, const char* text);
+ 
+   void resetPassword();
++  void authenticationSucceeded();
+ 
+ private:
+   static std::string savedUsername;
+   static std::string savedPassword;
++#ifdef _WIN32
++  std::string candidateUser, candidatePassword;
++  bool candidateEntered = false, candidateSave = false;
++  void clearCandidate();
++#endif
+ };
+ 
+ #endif
+--- a/vncviewer/CConn.cxx
++++ b/vncviewer/CConn.cxx
+@@ -454,6 +454,8 @@
+     fullColour.setParam(true);
+ 
+   if (persistentWindow) {
++    // ServerInit follows successful security negotiation, never a rejected password.
++    dlg.authenticationSucceeded();
+     startup.start(plc::StartupDeadline::Phase::FirstFrame, plc::StartupDeadline::Clock::now());
+     desktop = persistentWindow;
+     desktop->attachConnection(server.width(), server.height(), this);
+--- /dev/null
++++ b/vncviewer/PlcAuthText.h
+@@ -0,0 +1,24 @@
++// GPL-2.0-or-later. Z-Passage authentication UI strings.
++#pragma once
++#include <string>
++namespace plc {
++enum class AuthText { Title, Password, Username, Reveal, Save, Connect, Cancel, Insecure, Secure, SaveUnconfirmed, UserSession };
++inline const char* authText(const std::string& lang, AuthText key) {
++  static const char* codes[]={"hr","en","de","fr","es","pt","pl","sl","it","cs","tr","ru","nl","hu"};
++  static const char* const labels[][14]={
++    {"Potrebna je lozinka", "Password required", "Passwort erforderlich", "Mot de passe requis", "Se requiere contraseña", "Palavra-passe necessária", "Wymagane hasło", "Potrebno je geslo", "Password richiesta", "Je vyžadováno heslo", "Parola gerekli", "Требуется пароль", "Wachtwoord vereist", "Jelszó szükséges"},
++    {"Lozinka", "Password", "Passwort", "Mot de passe", "Contraseña", "Palavra-passe", "Hasło", "Geslo", "Password", "Heslo", "Parola", "Пароль", "Wachtwoord", "Jelszó"},
++    {"Korisničko ime", "Username", "Benutzername", "Nom d’utilisateur", "Usuario", "Nome de utilizador", "Nazwa użytkownika", "Uporabniško ime", "Nome utente", "Uživatelské jméno", "Kullanıcı adı", "Имя пользователя", "Gebruikersnaam", "Felhasználónév"},
++    {"Prikaži unesenu lozinku", "Show entered password", "Eingegebenes Passwort anzeigen", "Afficher le mot de passe saisi", "Mostrar contraseña introducida", "Mostrar palavra-passe introduzida", "Pokaż wpisane hasło", "Prikaži vneseno geslo", "Mostra password inserita", "Zobrazit zadané heslo", "Girilen parolayı göster", "Показать введённый пароль", "Ingevoerd wachtwoord tonen", "Beírt jelszó megjelenítése"},
++    {"Spremi lozinku za ovaj PLC", "Save password for this PLC", "Passwort für diesen PLC speichern", "Enregistrer le mot de passe de ce PLC", "Guardar contraseña de este PLC", "Guardar palavra-passe deste PLC", "Zapisz hasło dla tego PLC", "Shrani geslo za ta PLC", "Salva password per questo PLC", "Uložit heslo pro tento PLC", "Bu PLC için parolayı kaydet", "Сохранить пароль для этого ПЛК", "Wachtwoord voor deze PLC opslaan", "Jelszó mentése ehhez a PLC-hez"},
++    {"Poveži se", "Connect", "Verbinden", "Connecter", "Conectar", "Ligar", "Połącz", "Poveži", "Connetti", "Připojit", "Bağlan", "Подключиться", "Verbinden", "Csatlakozás"},
++    {"Odustani", "Cancel", "Abbrechen", "Annuler", "Cancelar", "Cancelar", "Anuluj", "Prekliči", "Annulla", "Zrušit", "İptal", "Отмена", "Annuleren", "Mégse"},
++    {"Veza nije šifrirana", "Connection is not encrypted", "Verbindung ist nicht verschlüsselt", "Connexion non chiffrée", "Conexión sin cifrar", "Ligação não cifrada", "Połączenie nie jest szyfrowane", "Povezava ni šifrirana", "Connessione non cifrata", "Připojení není šifrováno", "Bağlantı şifrelenmemiş", "Соединение не зашифровано", "Verbinding is niet versleuteld", "A kapcsolat nem titkosított"},
++    {"Veza je zaštićena", "Connection is secure", "Verbindung ist sicher", "Connexion sécurisée", "Conexión segura", "Ligação segura", "Połączenie jest bezpieczne", "Povezava je varna", "Connessione sicura", "Připojení je zabezpečeno", "Bağlantı güvenli", "Соединение защищено", "Verbinding is beveiligd", "A kapcsolat biztonságos"},
++    {"Spremanje lozinke nije potvrđeno. Veza ostaje aktivna.", "Password saving could not be confirmed. Connection remains active.", "Passwortspeicherung nicht bestätigt. Verbindung bleibt aktiv.", "Enregistrement non confirmé. La connexion reste active.", "Guardado no confirmado. La conexión sigue activa.", "Gravação não confirmada. A ligação mantém-se ativa.", "Nie potwierdzono zapisu hasła. Połączenie pozostaje aktywne.", "Shranjevanje gesla ni potrjeno. Povezava ostaja aktivna.", "Salvataggio non confermato. La connessione resta attiva.", "Uložení hesla nebylo potvrzeno. Připojení zůstává aktivní.", "Parola kaydı doğrulanamadı. Bağlantı etkin kalır.", "Сохранение пароля не подтверждено. Соединение остаётся активным.", "Opslaan niet bevestigd. Verbinding blijft actief.", "A jelszó mentése nem igazolt. A kapcsolat aktív marad."},
++    {"Prijava s korisničkim imenom vrijedi samo za ovu sesiju.", "Username sign-in is for this session only.", "Benutzeranmeldung gilt nur für diese Sitzung.", "Connexion avec identifiant pour cette session uniquement.", "Inicio con usuario solo para esta sesión.", "Início com utilizador apenas nesta sessão.", "Logowanie z nazwą użytkownika tylko w tej sesji.", "Prijava z uporabniškim imenom le za to sejo.", "Accesso con nome utente solo per questa sessione.", "Přihlášení uživatele pouze pro tuto relaci.", "Kullanıcı adıyla giriş yalnızca bu oturum için.", "Вход с именем пользователя только для этого сеанса.", "Aanmelden met gebruikersnaam alleen voor deze sessie.", "Felhasználónévvel csak erre a munkamenetre."},
++  };
++  unsigned i=1; for(unsigned n=0;n<14;++n) if(lang==codes[n]) { i=n; break; }
++  return labels[static_cast<unsigned>(key)][i];
++}
++}
+--- /dev/null
++++ b/vncviewer/PlcAuthWin.h
+@@ -0,0 +1,62 @@
++// GPL-2.0-or-later. DPAPI ciphertext handoff to the WinUI profile store.
++#pragma once
++#include <windows.h>
++#include <wincrypt.h>
++#include <string>
++#include "parameters.h"
++namespace plc {
++inline std::wstring authWide(const std::string& value) {
++  if(value.empty()) return {};
++  const int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),nullptr,0);
++  if(n<=0) return {};
++  std::wstring wide(n,L'\0');
++  if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),&wide[0],n)) return {};
++  return wide;
++}
++inline void erasePassword(std::string& value) {
++  if(!value.empty()) SecureZeroMemory(&value[0],value.size());
++  value.clear();
++}
++inline bool saveAuthenticatedPassword(const std::string& password) {
++  const auto id=plcProfileId.getValueStr();
++  const auto endpoint=plcCredentialTarget.getValueStr();
++  if(id.size()!=32 || id.find_first_not_of("0123456789abcdef")!=std::string::npos ||
++      endpoint.empty() || endpoint.find_first_not_of("0123456789abcdefABCDEF:.[]%")!=std::string::npos ||
++      password.empty() || password.size()>4096) return false;
++  const auto secret=authWide(plcProtectedPasswordPath.getValueStr());
++  if(secret.size()<4 || secret.substr(secret.size()-4)!=L".bin") return false;
++  wchar_t module[32768]; DWORD n=GetModuleFileNameW(nullptr,module,32768);
++  if(!n || n>=32768) return false;
++  std::wstring exe(module,n);
++  auto slash=exe.find_last_of(L"\\/"); if(slash==std::wstring::npos) return false;
++  exe.resize(slash); slash=exe.find_last_of(L"\\/"); if(slash==std::wstring::npos) return false;
++  exe=exe.substr(0,slash+1)+L"Z-Passage.exe";
++  const auto token=std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64());
++  const auto pending=secret.substr(0,secret.size()-4)+L"."+token+L".pending";
++  DATA_BLOB in={static_cast<DWORD>(password.size()),reinterpret_cast<BYTE*>(const_cast<char*>(password.data()))}, out={};
++  if(!CryptProtectData(&in,nullptr,nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)) return false;
++  HANDLE file=CreateFileW(pending.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
++  bool written=false;
++  if(file!=INVALID_HANDLE_VALUE) {
++    DWORD count=0;
++    written=WriteFile(file,out.pbData,out.cbData,&count,nullptr) && count==out.cbData && FlushFileBuffers(file);
++    CloseHandle(file);
++  }
++  LocalFree(out.pbData);
++  if(file==INVALID_HANDLE_VALUE) return false; // Never delete a file we did not create.
++  bool success=false;
++  if(written) {
++    std::wstring args=L"\""+exe+L"\" --save-hmi-password "+std::wstring(id.begin(),id.end())+L" "+token+L" "+authWide(endpoint);
++    STARTUPINFOW startup={}; startup.cb=sizeof(startup);
++    PROCESS_INFORMATION process={};
++    if(CreateProcessW(exe.c_str(),&args[0],nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&startup,&process)) {
++      CloseHandle(process.hThread);
++      DWORD code=1;
++      success=WaitForSingleObject(process.hProcess,10000)==WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess,&code) && code==0;
++      CloseHandle(process.hProcess);
++    }
++  }
++  DeleteFileW(pending.c_str()); // Ciphertext only; also cleaned by the manager.
++  return success;
++}
++}
+--- /dev/null
++++ b/vncviewer/PlcAuthDialog.h
+@@ -0,0 +1,63 @@
++// GPL-2.0-or-later. Local, branded PLC credential prompt.
++#pragma once
++#include <FL/Fl.H>
++#include <FL/Fl_Window.H>
++#include <FL/Fl_Box.H>
++#include <FL/Fl_Input.H>
++#include <FL/Fl_Check_Button.H>
++#include <FL/Fl_Return_Button.H>
++#include <FL/Fl_Button.H>
++#include "PlcAuthText.h"
++#include "PlcAuthWin.h"
++#include "vncviewer.h"
++#include <rfb/Exception.h>
++namespace plc {
++inline bool authDark() {
++  DWORD light=1, size=sizeof(light);
++  RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size);
++  auto theme=plcWindowTheme.getValueStr();
++  return theme=="dark" || (theme=="system" && light==0);
++}
++inline Fl_Color authColor(COLORREF color) { return fl_rgb_color(GetRValue(color),GetGValue(color),GetBValue(color)); }
++inline bool promptPassword(bool secure, std::string* user, std::string& password, bool allowSave) {
++  auto lang=plcLanguage.getValueStr();
++  auto t=[&](AuthText key){ return authText(lang,key); };
++  const bool dark=authDark();
++  HIGHCONTRASTW hc={}; hc.cbSize=sizeof(hc);
++  const bool high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0) && (hc.dwFlags&HCF_HIGHCONTRASTON);
++  const Fl_Color bg=high?authColor(GetSysColor(COLOR_WINDOW)):dark?fl_rgb_color(24,30,36):fl_rgb_color(248,249,250);
++  const Fl_Color fg=high?authColor(GetSysColor(COLOR_WINDOWTEXT)):dark?FL_WHITE:fl_rgb_color(25,30,34);
++  const Fl_Color field=high?bg:dark?fl_rgb_color(45,54,60):FL_WHITE;
++  const Fl_Color button=high?authColor(GetSysColor(COLOR_BTNFACE)):dark?fl_rgb_color(48,59,64):fl_rgb_color(229,233,235);
++  const Fl_Color buttonText=high?authColor(GetSysColor(COLOR_BTNTEXT)):fg;
++  const Fl_Color accent=high?button:dark?fl_rgb_color(29,104,92):fl_rgb_color(193,231,223);
++  Fl_Window win(530,user?365:315,"Z-Passage");
++  win.color(bg); win.set_modal();
++  Fl_Box title(24,16,482,32,t(AuthText::Title)); title.align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE); title.labelsize(22); title.labelfont(FL_HELVETICA_BOLD); title.labelcolor(fg);
++  Fl_Box profile(24,52,482,26); profile.copy_label(plcProfileName.getValueStr().c_str()); profile.align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE|FL_ALIGN_CLIP); profile.labelcolor(fg);
++  Fl_Box security(24,80,482,24,t(secure?AuthText::Secure:AuthText::Insecure)); security.align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE); security.labelcolor(fg);
++  int y=112;
++  Fl_Input username(24,y+20,482,32,t(AuthText::Username)); username.align(FL_ALIGN_TOP_LEFT); username.color(field); username.textcolor(fg); username.labelcolor(fg); username.cursor_color(fg); username.maximum_size(1024);
++  if(user) y+=60; else username.hide();
++  Fl_Input input(24,y+20,482,34,t(AuthText::Password)); input.type(FL_SECRET_INPUT); input.maximum_size(1024); input.color(field); input.textcolor(fg); input.labelcolor(fg); input.cursor_color(fg); input.align(FL_ALIGN_TOP_LEFT);
++  Fl_Check_Button reveal(24,y+60,482,26,t(AuthText::Reveal)); reveal.labelcolor(fg); reveal.color(field); reveal.selection_color(accent);
++  reveal.callback([](Fl_Widget* w,void* data){ auto* in=static_cast<Fl_Input*>(data); in->type(static_cast<Fl_Check_Button*>(w)->value()?FL_NORMAL_INPUT:FL_SECRET_INPUT); in->redraw(); },&input);
++  Fl_Check_Button save(24,y+90,482,26,t(AuthText::Save)); save.labelcolor(fg); save.color(field); save.selection_color(accent); save.value(0);
++  Fl_Box session(24,y+90,482,26,t(AuthText::UserSession)); session.align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE|FL_ALIGN_WRAP); session.labelcolor(fg);
++  if(user) save.hide(); else session.hide();
++  if(!allowSave && !user) save.deactivate();
++  bool accepted=false;
++  Fl_Button cancel(24,win.h()-52,235,34,t(AuthText::Cancel)); cancel.box(FL_FLAT_BOX); cancel.color(button); cancel.labelcolor(buttonText); cancel.shortcut(FL_Escape);
++  Fl_Return_Button connect(271,win.h()-52,235,34,t(AuthText::Connect)); connect.box(FL_FLAT_BOX); connect.color(accent); connect.labelcolor(buttonText);
++  cancel.callback([](Fl_Widget* w,void*){ w->window()->hide(); });
++  win.callback([](Fl_Widget* w,void*){ w->hide(); });
++  connect.callback([](Fl_Widget* w,void* p){ *static_cast<bool*>(p)=true; w->window()->hide(); },&accepted);
++  win.end(); win.show(); if(user) username.take_focus(); else input.take_focus();
++  while(win.shown() && !should_disconnect()) Fl::wait(0.1);
++  win.hide();
++  if(!accepted || should_disconnect()) { input.value(""); throw rfb::auth_cancelled(); }
++  if(user) *user=username.value();
++  password=input.value(); input.type(FL_SECRET_INPUT); input.value("");
++  return allowSave && !user && save.value() && !password.empty();
++}
++}
+--- a/vncviewer/UserDialog.cxx
++++ b/vncviewer/UserDialog.cxx
+@@ -54,6 +54,9 @@
+ #include "i18n.h"
+ #include "parameters.h"
+ #include "UserDialog.h"
++#ifdef _WIN32
++#include "PlcAuthDialog.h"
++#endif
+ 
+ /* xpm:s predate const, so they have invalid definitions */
+ #pragma GCC diagnostic push
+@@ -89,12 +92,41 @@
+ 
+ UserDialog::~UserDialog()
+ {
++#ifdef _WIN32
++  clearCandidate();
++#endif
+ }
+ 
+ void UserDialog::resetPassword()
+ {
+   savedUsername.clear();
++#ifdef _WIN32
++  plc::erasePassword(savedPassword);
++  clearCandidate();
++#else
+   savedPassword.clear();
++#endif
++}
++
++#ifdef _WIN32
++void UserDialog::clearCandidate() {
++  candidateUser.clear(); plc::erasePassword(candidatePassword);
++  candidateEntered=false; candidateSave=false;
++}
++#endif
++void UserDialog::authenticationSucceeded() {
++#ifdef _WIN32
++  if (!plcPersistentWindow || !candidateEntered) return;
++  bool confirmed=true;
++  if (candidateSave) confirmed=plc::saveAuthenticatedPassword(candidatePassword);
++  // Session-only cache is independent of persistence and survives transport reconnects.
++  plc::erasePassword(savedPassword); savedPassword.swap(candidatePassword);
++  savedUsername.swap(candidateUser); clearCandidate();
++  if(!confirmed) {
++    fl_message_title("Z-Passage");
++    fl_alert("%s",plc::authText(plcLanguage.getValueStr(),plc::AuthText::SaveUnconfirmed));
++  }
++#endif
+ }
+ 
+ void UserDialog::getUserPasswd(bool secure_, std::string* user,
+@@ -104,14 +136,22 @@
+ 
+   assert(password);
+ #ifdef _WIN32
+-  // PLC manager supplies only a path to a current-user DPAPI ciphertext.
+-  // Never fall back to environment credentials if that configured file fails.
+-  if (plcPersistentWindow && !plcProtectedPasswordPath.getValueStr().empty()) {
+-    if (user)
+-      throw std::runtime_error("Saved PLC password does not include a username");
+-    FILE* fp = fl_fopen(plcProtectedPasswordPath.getValueStr().c_str(), "rb");
+-    if (!fp)
+-      throw std::runtime_error("Cannot open protected PLC credential");
++  // PLC mode never enters the upstream prompt, environment or obfuscated password path.
++  if (plcPersistentWindow) {
++    clearCandidate();
++    if (!savedPassword.empty() && (user ? !savedUsername.empty() : savedUsername.empty())) {
++      if(user) *user=savedUsername;
++      *password=savedPassword; return;
++    }
++    const auto path=plcProtectedPasswordPath.getValueStr();
++    FILE* fp = !user && !path.empty() ? fl_fopen(path.c_str(), "rb") : nullptr;
++    if (!fp) {
++      if (!user && !path.empty() && errno!=ENOENT) throw std::runtime_error("Cannot open protected PLC credential");
++      candidateSave=plc::promptPassword(secure_,user,*password,!path.empty() && !plcCredentialTarget.getValueStr().empty());
++      candidateEntered=true; candidatePassword=*password;
++      if(user) candidateUser=*user;
++      return;
++    }
+     std::vector<unsigned char> cipher(65537);
+     size_t size = fread(cipher.data(), 1, cipher.size(), fp);
+     bool valid = !ferror(fp) && size > 0 && size <= 65536;

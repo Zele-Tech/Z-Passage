@@ -1,0 +1,34 @@
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -926,6 +926,12 @@
+ }
+ LRESULT CALLBACK plcWindowSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,UINT_PTR id,DWORD_PTR data) {
+   auto* window=reinterpret_cast<DesktopWindow*>(data);
++  // An installer or Windows session shutdown must end the session, not reconnect.
++  static const UINT maintenanceClose=RegisterWindowMessageW(L"ZeleTech.ZPassage.MaintenanceClose.v1");
++  if(msg==WM_QUERYENDSESSION) return TRUE;
++  if((maintenanceClose && msg==maintenanceClose) || (msg==WM_ENDSESSION && wp)) {
++    disconnect(); return 0;
++  }
+   if(msg==WM_KEYDOWN&&wp==VK_F8) { if(!(lp&(1L<<30))) window->showPlcMenu(); return 0; }
+   if(msg==WM_KEYUP&&wp==VK_F8) return 0;
+   // Windows may route wheel events to the focused parent rather than the child under the pointer.
+diff --git a/vncviewer/vncviewer.rc.in b/vncviewer/vncviewer.rc.in
+--- a/vncviewer/vncviewer.rc.in
++++ b/vncviewer/vncviewer.rc.in
+@@ -41,10 +41,10 @@
+     BEGIN
+         BLOCK "080904b0"
+         BEGIN
+-            VALUE "Comments", "\0"
+-            VALUE "CompanyName", "TigerVNC team\0"
+-            VALUE "FileDescription", "TigerVNC\0"
+-            VALUE "ProductName", "TigerVNC\0"
++            VALUE "Comments", "Based on TigerVNC 1.16.2 (GPL); see bundled licenses and source.\0"
++            VALUE "CompanyName", "Zele-Tech\0"
++            VALUE "FileDescription", "Z-Passage HMI\0"
++            VALUE "ProductName", "Z-Passage\0"
+             VALUE "FileVersion", "@RCVERSION@\0"
+             VALUE "InternalName", "vncviewer\0"
+             VALUE "LegalCopyright", "Copyright (C) 1999-2026 TigerVNC team and many others (see README.rst)\0"

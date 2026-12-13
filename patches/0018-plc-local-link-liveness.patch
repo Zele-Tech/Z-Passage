@@ -1,0 +1,209 @@
+diff --git a/vncviewer/CConn.cxx b/vncviewer/CConn.cxx
+index 2ccd6ee..68cc144 100644
+--- a/vncviewer/CConn.cxx
++++ b/vncviewer/CConn.cxx
+@@ -124,6 +124,7 @@ CConn::~CConn()
+   OptionsDialog::removeCallback(handleOptions);
+   Fl::remove_timeout(handleUpdateTimeout, this);
+   Fl::remove_timeout(checkStartupTimeout, this);
++  Fl::remove_timeout(checkLocalLink, this);
+   Fl::remove_timeout(savePreviewTimeout, this);
+ 
+   if (desktop)
+@@ -231,7 +232,23 @@ void CConn::connect(const char* vncServerName, network::Socket* socket)
+   if (persistentWindow) {
+     startup.start(plc::StartupDeadline::Phase::Handshake, plc::StartupDeadline::Clock::now());
+     Fl::add_timeout(0.25, checkStartupTimeout, this);
++#ifdef _WIN32
++    linkLoss.observe(plc::localLinkState(sock->getFd()));
++    Fl::add_timeout(0.5, checkLocalLink, this);
++#endif
++  }
++}
++
++void CConn::checkLocalLink(void* data)
++{
++  auto* cc = static_cast<CConn*>(data);
++  if (should_disconnect() || !cc->sock) return;
++  if (cc->linkLoss.observe(plc::localLinkState(cc->sock->getFd()))) {
++    plcEvent(plc::Event::LocalLinkLost);
++    connection_lost("Local network interface disconnected");
++    return;
+   }
++  Fl::repeat_timeout(0.5, checkLocalLink, data);
+ }
+ 
+ void CConn::checkStartupTimeout(void* data)
+diff --git a/vncviewer/CConn.h b/vncviewer/CConn.h
+index 4f93c32..1f88f7d 100644
+--- a/vncviewer/CConn.h
++++ b/vncviewer/CConn.h
+@@ -30,6 +30,7 @@
+ 
+ #include "UserDialog.h"
+ #include "PlcStartup.h"
++#include "PlcTcp.h"
+ #include "PlcCodecPolicy.h"
+ 
+ namespace network { class Socket; }
+@@ -106,6 +107,8 @@ private:
+   static void savePreviewTimeout(void *data);
+   void capturePreview();
+   static void checkStartupTimeout(void* data);
++  static void checkLocalLink(void* data);
++  plc::LinkLossPolicy linkLoss;
+   plc::StartupDeadline startup;
+   plc::CodecPolicy codecPolicy;
+   uint64_t updatePixels = 0;
+diff --git a/vncviewer/CMakeLists.txt b/vncviewer/CMakeLists.txt
+index 1e60467..0b57c13 100644
+--- a/vncviewer/CMakeLists.txt
++++ b/vncviewer/CMakeLists.txt
+@@ -63,7 +63,7 @@ target_include_directories(vncviewer SYSTEM PRIVATE ${ZLIB_INCLUDE_DIRS})
+ target_link_libraries(vncviewer ${FLTK_LIBRARIES} ${Intl_LIBRARIES})
+ 
+ if(WIN32)
+-  target_link_libraries(vncviewer msimg32 crypt32 advapi32 comctl32 dwmapi shell32)
++  target_link_libraries(vncviewer msimg32 crypt32 advapi32 comctl32 dwmapi shell32 iphlpapi)
+ elseif(APPLE)
+   target_link_libraries(vncviewer "-framework Cocoa")
+   target_link_libraries(vncviewer "-framework Carbon")
+diff --git a/vncviewer/PlcDiagnostics.cxx b/vncviewer/PlcDiagnostics.cxx
+index 4438695..3d77c97 100644
+--- a/vncviewer/PlcDiagnostics.cxx
++++ b/vncviewer/PlcDiagnostics.cxx
+@@ -23,6 +23,7 @@ const char* code(plc::Event e) {
+     case E::H264Disabled: return "h264_disabled_after_decode_error";
+     case E::Closed: return "session_closed";
+     case E::KeepaliveUnavailable: return "keepalive_unavailable";
++    case E::LocalLinkLost: return "local_link_lost";
+     case E::RetryPaused: return "retry_paused";
+     case E::RetryResumed: return "retry_resumed";
+     case E::RetryStopped: return "retry_stopped";
+diff --git a/vncviewer/PlcDiagnostics.h b/vncviewer/PlcDiagnostics.h
+index cd1b41f..a4199d2 100644
+--- a/vncviewer/PlcDiagnostics.h
++++ b/vncviewer/PlcDiagnostics.h
+@@ -5,6 +5,6 @@ namespace plc {
+ // Only fixed event codes: never log credentials, raw server text or framebuffer data.
+ enum class Event { Attempt, TcpConnected, TcpFailed, HandshakeTimeout, FrameTimeout,
+                    FrameReady, TransportLost, AuthFailed, AuthCancelled, SessionFailed,
+-                   H264Observed, H264Disabled, Closed, KeepaliveUnavailable, RetryPaused, RetryResumed, RetryStopped };
++                   H264Observed, H264Disabled, Closed, KeepaliveUnavailable, LocalLinkLost, RetryPaused, RetryResumed, RetryStopped };
+ bool appendEvent(const std::string& path, Event event);
+ }
+diff --git a/vncviewer/PlcTcp.cxx b/vncviewer/PlcTcp.cxx
+index 8423d98..98b00d6 100644
+--- a/vncviewer/PlcTcp.cxx
++++ b/vncviewer/PlcTcp.cxx
+@@ -4,6 +4,8 @@
+ #include <winsock2.h>
+ #include <ws2tcpip.h>
+ #include <mstcpip.h>
++#include <iphlpapi.h>
++#include <vector>
+ #else
+ #include <sys/socket.h>
+ #include <sys/select.h>
+@@ -29,6 +31,54 @@ bool nonblock(int fd) { int f=fcntl(fd,F_GETFL); return f>=0 && fcntl(fd,F_SETFL
+ #endif
+ }
+ namespace plc {
++LocalLink localLinkState(int fd) {
++#ifdef _WIN32
++  // Inspect the source address of THIS established TCP socket, not the
++  // internet status or an unrelated Wi-Fi/Ethernet adapter. No new traffic.
++  sockaddr_storage local = {};
++  int len = sizeof(local);
++  if (getsockname(fd, reinterpret_cast<sockaddr*>(&local), &len) != 0)
++    return LocalLink::Unknown;
++  if (local.ss_family != AF_INET && local.ss_family != AF_INET6)
++    return LocalLink::Unknown;
++  ULONG bytes = 15000;
++  std::vector<unsigned char> buffer;
++  ULONG result = ERROR_BUFFER_OVERFLOW;
++  for (int i = 0; i < 3 && result == ERROR_BUFFER_OVERFLOW; ++i) {
++    if (bytes == 0 || bytes > 1024 * 1024) return LocalLink::Unknown;
++    buffer.resize(bytes);
++    result = GetAdaptersAddresses(local.ss_family,
++      GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
++      nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()), &bytes);
++  }
++  if (result == ERROR_NO_DATA) return LocalLink::Down;
++  if (result != NO_ERROR) return LocalLink::Unknown;
++  for (auto* adapter = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
++       adapter; adapter = adapter->Next) {
++    if (adapter->OperStatus != IfOperStatusUp) continue;
++    for (auto* addr = adapter->FirstUnicastAddress; addr; addr = addr->Next) {
++      const sockaddr* sa = addr->Address.lpSockaddr;
++      if (!sa || sa->sa_family != local.ss_family) continue;
++      if (sa->sa_family == AF_INET && addr->Address.iSockaddrLength >= sizeof(sockaddr_in)) {
++        auto* a = reinterpret_cast<const sockaddr_in*>(sa);
++        auto* b = reinterpret_cast<const sockaddr_in*>(&local);
++        if (a->sin_addr.s_addr == b->sin_addr.s_addr) return LocalLink::Up;
++      } else if (sa->sa_family == AF_INET6 && addr->Address.iSockaddrLength >= sizeof(sockaddr_in6)) {
++        auto* a = reinterpret_cast<const sockaddr_in6*>(sa);
++        auto* b = reinterpret_cast<const sockaddr_in6*>(&local);
++        if (memcmp(&a->sin6_addr, &b->sin6_addr, sizeof(in6_addr)) == 0 &&
++            (!b->sin6_scope_id || b->sin6_scope_id == adapter->Ipv6IfIndex))
++          return LocalLink::Up;
++      }
++    }
++  }
++  // Local source address no longer belongs to an operational interface.
++  return LocalLink::Down;
++#else
++  (void)fd;
++  return LocalLink::Unknown;
++#endif
++}
+ TcpAttempt::TcpAttempt(const std::string& ip, int port): fd(-1),status(Failed) {
+   if(port<1 || port>65535) { message="Invalid PLC port"; return; }
+   addrinfo hints={}; hints.ai_family=AF_UNSPEC; hints.ai_socktype=SOCK_STREAM; hints.ai_flags=AI_NUMERICHOST|AI_NUMERICSERV;
+@@ -72,10 +122,17 @@ bool TcpAttempt::enableKeepalive(){
+   int one=1;
+   if(setsockopt(fd,SOL_SOCKET,SO_KEEPALIVE,reinterpret_cast<const char*>(&one),sizeof(one))!=0) return false;
+ #ifdef _WIN32
+-  tcp_keepalive values={1,15000,3000}; DWORD bytes=0;
+-  return WSAIoctl(fd,SIO_KEEPALIVE_VALS,&values,sizeof(values),nullptr,0,&bytes,nullptr,nullptr)==0;
++  tcp_keepalive values={1,5000,2000}; DWORD bytes=0;
++  if (WSAIoctl(fd,SIO_KEEPALIVE_VALS,&values,sizeof(values),nullptr,0,&bytes,nullptr,nullptr)!=0)
++    return false;
++#ifdef TCP_KEEPCNT
++  int count=3;
++  if (setsockopt(fd,IPPROTO_TCP,TCP_KEEPCNT,reinterpret_cast<const char*>(&count),sizeof(count))!=0)
++    return false; // keepalive still enabled; OS default retry count remains
++#endif
++  return true;
+ #elif defined(__linux__)
+-  int idle=15,interval=3,count=3;
++  int idle=5,interval=2,count=3;
+   return setsockopt(fd,IPPROTO_TCP,TCP_KEEPIDLE,&idle,sizeof(idle))==0 &&
+          setsockopt(fd,IPPROTO_TCP,TCP_KEEPINTVL,&interval,sizeof(interval))==0 &&
+          setsockopt(fd,IPPROTO_TCP,TCP_KEEPCNT,&count,sizeof(count))==0;
+diff --git a/vncviewer/PlcTcp.h b/vncviewer/PlcTcp.h
+index a40cab2..85a158c 100644
+--- a/vncviewer/PlcTcp.h
++++ b/vncviewer/PlcTcp.h
+@@ -2,6 +2,21 @@
+ #pragma once
+ #include <string>
+ namespace plc {
++// Unknown is not proof of a broken link; TCP remains authoritative then.
++enum class LocalLink { Up, Down, Unknown };
++LocalLink localLinkState(int fd);
++class LinkLossPolicy {
++public:
++  bool observe(LocalLink state) {
++    if (state == LocalLink::Up) seenUp = true;
++    if (!seenUp || state != LocalLink::Down) { consecutiveDown = 0; return false; }
++    if (consecutiveDown < 2) ++consecutiveDown;
++    return consecutiveDown >= 2;
++  }
++private:
++  bool seenUp = false;
++  unsigned consecutiveDown = 0;
++};
+ // Numeric IP only; no blocking DNS. Caller polls at intervals from UI event loop.
+ class TcpAttempt {
+ public:

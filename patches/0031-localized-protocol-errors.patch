@@ -1,0 +1,41 @@
+--- a/vncviewer/PlcConnectionText.h
++++ b/vncviewer/PlcConnectionText.h
+@@ -5,7 +5,7 @@
+ #include <string>
+ namespace plc {
+ enum class LossReason { None, Transport, LocalLink, TcpTimeout, TcpFailed, HandshakeTimeout, FrameTimeout, PeerClosed, Codec, Paused };
+-enum class ConnectionText { Transport, LocalLink, TcpTimeout, TcpFailed, HandshakeTimeout, FrameTimeout, PeerClosed, Codec, Paused, Tcp, Handshake, Frame, Cancel, Fit, Auto, Manual, ViewOnly, Control, Retry, Updates, HmiSettings, SaveFailed, SessionEnded };
++enum class ConnectionText { Transport, LocalLink, TcpTimeout, TcpFailed, HandshakeTimeout, FrameTimeout, PeerClosed, Codec, Paused, Tcp, Handshake, Frame, Cancel, Fit, Auto, Manual, ViewOnly, Control, Retry, Updates, HmiSettings, SaveFailed, SessionEnded, SecurityMismatch, ProtocolFailed };
+ inline const char* connectionText(const std::string& lang, ConnectionText key) {
+   static const char* codes[]={"hr","en","de","fr","es","pt","pl","sl","it","cs","tr","ru","nl","hu","zh-CN","zh-TW","ja","ko","he","ar","hi","vi","th","id"};
+   static const char* const labels[][24]={
+@@ -32,9 +32,16 @@
+     {"Postavke HMI-ja", "Z-Passage - HMI settings", "HMI-Einstellungen", "Paramètres HMI", "Ajustes HMI", "Definições HMI", "Ustawienia HMI", "Nastavitve HMI", "Impostazioni HMI", "Nastavení HMI", "HMI ayarları", "Настройки HMI", "HMI-instellingen", "HMI-beállítások", "HMI 设置", "HMI 設定", "HMI 設定", "HMI 설정", "הגדרות HMI", "إعدادات HMI", "HMI सेटिंग्स", "Cài đặt HMI", "การตั้งค่า HMI", "Pengaturan HMI"}, // HmiSettings
+     {"Spremanje postavke nije potvrđeno.", "Setting could not be saved.", "Einstellung konnte nicht gespeichert werden.", "Impossible d’enregistrer le paramètre.", "No se pudo guardar el ajuste.", "Não foi possível guardar a definição.", "Nie można zapisać ustawienia.", "Nastavitve ni bilo mogoče shraniti.", "Impossibile salvare l’impostazione.", "Nastavení nebylo možné uložit.", "Ayar kaydedilemedi.", "Не удалось сохранить настройку.", "Instelling kon niet worden opgeslagen.", "A beállítás nem menthető.", "无法保存设置。", "無法儲存設定。", "設定を保存できませんでした。", "설정을 저장할 수 없습니다.", "לא ניתן לשמור את ההגדרה.", "تعذر حفظ الإعداد.", "सेटिंग सहेजी नहीं जा सकी।", "Không thể lưu cài đặt.", "ไม่สามารถบันทึกการตั้งค่าได้", "Pengaturan tidak dapat disimpan."}, // SaveFailed
+     {"Sesija završena.", "Session ended.", "Sitzung beendet.", "Session terminée.", "Sesión finalizada.", "Sessão terminada.", "Sesja zakończona.", "Seja končana.", "Sessione terminata.", "Relace ukončena.", "Oturum sona erdi.", "Сеанс завершён.", "Sessie beëindigd.", "A munkamenet véget ért.", "会话已结束。", "工作階段已結束。", "セッションが終了しました。", "세션이 종료되었습니다.", "ההפעלה הסתיימה.", "انتهت الجلسة.", "सत्र समाप्त हुआ।", "Phiên đã kết thúc.", "เซสชันสิ้นสุดแล้ว", "Sesi berakhir."}, // SessionEnded
++    {"PLC i aplikacija nemaju zajednički način VNC autentifikacije. Provjerite sigurnosne postavke PLC-a.", "The PLC and app have no compatible VNC authentication method. Check the PLC security settings.", "SPS und App haben kein gemeinsames VNC-Authentifizierungsverfahren. Prüfen Sie die Sicherheitseinstellungen der SPS.", "L’automate et l’application n’ont aucune méthode d’authentification VNC compatible. Vérifiez les paramètres de sécurité de l’automate.", "El PLC y la aplicación no tienen un método de autenticación VNC compatible. Compruebe los ajustes de seguridad del PLC.", "O PLC e a aplicação não têm um método de autenticação VNC compatível. Verifique as definições de segurança do PLC.", "PLC i aplikacja nie mają zgodnej metody uwierzytelniania VNC. Sprawdź ustawienia zabezpieczeń PLC.", "PLC in aplikacija nimata združljivega načina overjanja VNC. Preverite varnostne nastavitve PLC-ja.", "Il PLC e l’app non hanno un metodo di autenticazione VNC compatibile. Controllare le impostazioni di sicurezza del PLC.", "PLC a aplikace nemají kompatibilní způsob ověření VNC. Zkontrolujte nastavení zabezpečení PLC.", "PLC ve uygulama uyumlu bir VNC kimlik doğrulama yöntemine sahip değil. PLC güvenlik ayarlarını kontrol edin.", "У ПЛК и приложения нет совместимого метода аутентификации VNC. Проверьте настройки безопасности ПЛК.", "De PLC en de app hebben geen compatibele VNC-authenticatiemethode. Controleer de beveiligingsinstellingen van de PLC.", "A PLC és az alkalmazás nem rendelkezik kompatibilis VNC-hitelesítési móddal. Ellenőrizze a PLC biztonsági beállításait.", "PLC 和应用程序没有兼容的 VNC 身份验证方式。请检查 PLC 安全设置。", "PLC 與應用程式沒有相容的 VNC 驗證方式。請檢查 PLC 安全設定。", "PLC とアプリに互換性のある VNC 認証方式がありません。PLC のセキュリティ設定を確認してください。", "PLC와 앱에 호환되는 VNC 인증 방식이 없습니다. PLC 보안 설정을 확인하세요.", "אין שיטת אימות VNC תואמת בין ה-PLC ליישום. בדקו את הגדרות האבטחה של ה-PLC.", "لا توجد طريقة مصادقة VNC متوافقة بين PLC والتطبيق. تحقق من إعدادات أمان PLC.", "PLC और ऐप में संगत VNC प्रमाणीकरण विधि नहीं है। PLC की सुरक्षा सेटिंग्स जाँचें।", "PLC và ứng dụng không có phương thức xác thực VNC tương thích. Hãy kiểm tra cài đặt bảo mật PLC.", "PLC และแอปไม่มีวิธีการยืนยันตัวตน VNC ที่เข้ากันได้ โปรดตรวจสอบการตั้งค่าความปลอดภัยของ PLC", "PLC dan aplikasi tidak memiliki metode autentikasi VNC yang kompatibel. Periksa pengaturan keamanan PLC."}, // SecurityMismatch
++    {"VNC komunikacija nije uspjela. Provjerite postavke veze i PLC-a.", "VNC communication failed. Check the connection and PLC settings.", "VNC-Kommunikation fehlgeschlagen. Prüfen Sie die Verbindungs- und SPS-Einstellungen.", "La communication VNC a échoué. Vérifiez la connexion et les paramètres de l’automate.", "Falló la comunicación VNC. Compruebe la conexión y los ajustes del PLC.", "A comunicação VNC falhou. Verifique a ligação e as definições do PLC.", "Komunikacja VNC nie powiodła się. Sprawdź połączenie i ustawienia PLC.", "Komunikacija VNC ni uspela. Preverite povezavo in nastavitve PLC-ja.", "Comunicazione VNC non riuscita. Controllare la connessione e le impostazioni del PLC.", "Komunikace VNC selhala. Zkontrolujte připojení a nastavení PLC.", "VNC iletişimi başarısız oldu. Bağlantıyı ve PLC ayarlarını kontrol edin.", "Ошибка связи VNC. Проверьте соединение и настройки ПЛК.", "VNC-communicatie mislukt. Controleer de verbinding en de PLC-instellingen.", "A VNC-kommunikáció sikertelen. Ellenőrizze a kapcsolatot és a PLC beállításait.", "VNC 通信失败。请检查连接和 PLC 设置。", "VNC 通訊失敗。請檢查連線和 PLC 設定。", "VNC 通信に失敗しました。接続と PLC の設定を確認してください。", "VNC 통신에 실패했습니다. 연결 및 PLC 설정을 확인하세요.", "תקשורת VNC נכשלה. בדקו את החיבור ואת הגדרות ה-PLC.", "فشل اتصال VNC. تحقق من الاتصال وإعدادات PLC.", "VNC संचार विफल हुआ। कनेक्शन और PLC सेटिंग्स जाँचें।", "Giao tiếp VNC thất bại. Hãy kiểm tra kết nối và cài đặt PLC.", "การสื่อสาร VNC ล้มเหลว โปรดตรวจสอบการเชื่อมต่อและการตั้งค่า PLC", "Komunikasi VNC gagal. Periksa koneksi dan pengaturan PLC."}, // ProtocolFailed
+   };
+   unsigned i=1; for(unsigned n=0;n<sizeof(codes)/sizeof(codes[0]);++n) if(lang==codes[n]) {i=n; break;}
+   return labels[static_cast<unsigned>(key)][i];
++}
++inline ConnectionText failureTextKey(const std::string& detail) {
++  // Exact local protocol error only; arbitrary remote text never becomes UI copy.
++  return detail == "No matching security types" || detail == "Unknown 3.3 security type"
++    ? ConnectionText::SecurityMismatch : ConnectionText::ProtocolFailed;
+ }
+ inline const char* lossText(const std::string& lang, LossReason reason) {
+   if(reason==LossReason::None) return "";
+--- a/vncviewer/vncviewer.cxx
++++ b/vncviewer/vncviewer.cxx
+@@ -186,6 +186,10 @@
+     connection_lost(e.what(), dynamic_cast<const rdr::end_of_stream*>(&e) ? plc::LossReason::PeerClosed : plc::LossReason::Transport);
+     return;
+   }
++  if (plcLoop) {
++    abort_connection("%s", plc::connectionText(plcLanguage.getValueStr(), plc::failureTextKey(e.what())));
++    return;
++  }
+   abort_connection(_("An unexpected error occurred when communicating "
+                      "with the server:\n\n%s"), e.what());
+ }

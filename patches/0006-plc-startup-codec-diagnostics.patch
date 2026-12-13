@@ -1,0 +1,637 @@
+diff --git a/common/rfb/CConnection.cxx b/common/rfb/CConnection.cxx
+index b7e4939..ca99fad 100644
+--- a/common/rfb/CConnection.cxx
++++ b/common/rfb/CConnection.cxx
+@@ -1025,7 +1025,8 @@ void CConnection::updateEncodings()
+   encodings.push_back(pseudoEncodingExtendedMouseButtons);
+ 
+   if (Decoder::supported(preferredEncoding)) {
+-    if (!noJpeg || preferredEncoding != encodingJPEG)
++    if ((!noJpeg || preferredEncoding != encodingJPEG) &&
++        (allowH264 || preferredEncoding != encodingH264))
+       encodings.push_back(preferredEncoding);
+   }
+ 
+@@ -1033,7 +1034,7 @@ void CConnection::updateEncodings()
+ 
+   for (int i = encodingMax; i >= 0; i--) {
+     if ((i != preferredEncoding) && Decoder::supported(i)) {
+-      if (noJpeg && i == encodingJPEG)
++      if ((noJpeg && i == encodingJPEG) || (!allowH264 && i == encodingH264))
+         continue;
+       encodings.push_back(i);
+     }
+diff --git a/common/rfb/CConnection.h b/common/rfb/CConnection.h
+index c6c12e1..c37aee8 100644
+--- a/common/rfb/CConnection.h
++++ b/common/rfb/CConnection.h
+@@ -301,6 +301,7 @@ namespace rfb {
+     bool supportsCursorPosition;
+     bool supportsDesktopResize;
+     bool supportsLEDState;
++    bool allowH264 = true; // PLC fallback can omit H.264 from SetEncodings
+ 
+   private:
+     bool processVersionMsg();
+diff --git a/common/rfb/Exception.h b/common/rfb/Exception.h
+index b18f6d7..81cd57a 100644
+--- a/common/rfb/Exception.h
++++ b/common/rfb/Exception.h
+@@ -28,6 +28,12 @@ namespace rfb {
+     protocol_error(const std::string& what_arg) noexcept : std::runtime_error(what_arg) {}
+   };
+ 
++  // PLC extension: distinguish decoder failure from transport/authentication.
++  class h264_decode_error : public std::runtime_error {
++  public:
++    h264_decode_error() : std::runtime_error("H.264 decoder failure") {}
++  };
++
+   class auth_error : public std::runtime_error {
+   public:
+     auth_error(const char* reason) noexcept : std::runtime_error(reason) {}
+diff --git a/common/rfb/H264Decoder.cxx b/common/rfb/H264Decoder.cxx
+index 9625ef5..cc83267 100644
+--- a/common/rfb/H264Decoder.cxx
++++ b/common/rfb/H264Decoder.cxx
+@@ -30,6 +30,7 @@
+ #include <rdr/InStream.h>
+ #include <rdr/OutStream.h>
+ #include <rfb/H264Decoder.h>
++#include <rfb/Exception.h>
+ #include <rfb/H264DecoderContext.h>
+ 
+ using namespace rfb;
+@@ -116,22 +117,26 @@ void H264Decoder::decodeRect(const core::Rect& r, const uint8_t* buffer,
+     ctx = nullptr;
+   }
+ 
+-  if (!ctx)
+-  {
+-    if (contexts.size() >= MAX_H264_INSTANCES)
++  try {
++    if (!ctx)
+     {
+-      H264DecoderContext* excess_ctx = contexts.front();
+-      delete excess_ctx;
+-      contexts.pop_front();
++      if (contexts.size() >= MAX_H264_INSTANCES)
++      {
++        H264DecoderContext* excess_ctx = contexts.front();
++        delete excess_ctx;
++        contexts.pop_front();
++      }
++      ctx = H264DecoderContext::createContext(r);
++      if (!ctx)
++        throw std::runtime_error("H264Decoder: Context not be created");
++      contexts.push_back(ctx);
+     }
+-    ctx = H264DecoderContext::createContext(r);
+-    if (!ctx)
+-      throw std::runtime_error("H264Decoder: Context not be created");
+-    contexts.push_back(ctx);
+-  }
+ 
+-  if (!len)
+-    return;
++    if (!len)
++      return;
+ 
+-  ctx->decode(is.getptr(len), len, pb);
++    ctx->decode(is.getptr(len), len, pb);
++  } catch (const std::runtime_error&) {
++    throw h264_decode_error();
++  }
+ }
+diff --git a/vncviewer/CConn.cxx b/vncviewer/CConn.cxx
+index f15350c..2ccd6ee 100644
+--- a/vncviewer/CConn.cxx
++++ b/vncviewer/CConn.cxx
+@@ -54,6 +54,8 @@
+ #include "CConn.h"
+ #include "PlcTcp.h"
+ #include "PlcPreview.h"
++#include "PlcDiagnostics.h"
++#include <rfb/Decoder.h>
+ #include <algorithm>
+ #include <chrono>
+ #include <rfb/PixelBuffer.h>
+@@ -69,6 +71,11 @@
+ #endif
+ 
+ static core::LogWriter vlog("CConn");
++// One independent HMI process. A failed decoder remains disabled until relaunch.
++static bool plcH264Disabled = false;
++static void plcEvent(plc::Event event) {
++  plc::appendEvent(plcDiagnosticsPath.getValueStr(), event);
++}
+ 
+ // 8 colours (1 bit per component)
+ static const rfb::PixelFormat verylowColourPF(8, 3,false, true,
+@@ -90,6 +97,7 @@ CConn::CConn(DesktopWindow* window)
+     lastServerEncoding((unsigned int)-1), bpsEstimate(20000000)
+ {
+   setShared(::shared);
++  if (persistentWindow) allowH264 = !plcH264Disabled;
+ 
+   supportsLocalCursor = true;
+   supportsCursorPosition = true;
+@@ -115,6 +123,7 @@ CConn::~CConn()
+ 
+   OptionsDialog::removeCallback(handleOptions);
+   Fl::remove_timeout(handleUpdateTimeout, this);
++  Fl::remove_timeout(checkStartupTimeout, this);
+   Fl::remove_timeout(savePreviewTimeout, this);
+ 
+   if (desktop)
+@@ -187,10 +196,13 @@ void CConn::connect(const char* vncServerName, network::Socket* socket)
+           }
+           if (should_disconnect()) return;
+           if (status != plc::TcpAttempt::Connected) {
++            plcEvent(plc::Event::TcpFailed);
+             connection_lost(status == plc::TcpAttempt::Pending ? "TCP connection timed out" : attempt.error().c_str());
+             return;
+           }
++          if (!attempt.enableKeepalive()) plcEvent(plc::Event::KeepaliveUnavailable);
+           sock = new network::TcpSocket(attempt.take());
++          plcEvent(plc::Event::TcpConnected);
+         } else {
+           sock = new network::TcpSocket(serverHost.c_str(), serverPort);
+         }
+@@ -216,6 +228,23 @@ void CConn::connect(const char* vncServerName, network::Socket* socket)
+   setStreams(&sock->inStream(), &sock->outStream());
+ 
+   initialiseProtocol();
++  if (persistentWindow) {
++    startup.start(plc::StartupDeadline::Phase::Handshake, plc::StartupDeadline::Clock::now());
++    Fl::add_timeout(0.25, checkStartupTimeout, this);
++  }
++}
++
++void CConn::checkStartupTimeout(void* data)
++{
++  auto* cc = static_cast<CConn*>(data);
++  if (should_disconnect() || cc->startup.current() == plc::StartupDeadline::Phase::None) return;
++  if (cc->startup.expired(plc::StartupDeadline::Clock::now())) {
++    bool handshake = cc->startup.current() == plc::StartupDeadline::Phase::Handshake;
++    plcEvent(handshake ? plc::Event::HandshakeTimeout : plc::Event::FrameTimeout);
++    connection_lost(handshake ? "RFB handshake timed out" : "First complete HMI frame timed out");
++    return;
++  }
++  Fl::repeat_timeout(0.25, checkStartupTimeout, data);
+ }
+ 
+ std::string CConn::connectionInfo()
+@@ -332,13 +361,23 @@ void CConn::socketEvent(FL_SOCKET fd, void *data)
+     } else {
+       disconnect();
+     }
++  } catch (const rfb::h264_decode_error& e) {
++    if (cc->persistentWindow && cc->allowH264) {
++      plcH264Disabled = true;
++      plcEvent(plc::Event::H264Disabled);
++      connection_lost("H.264 decoder failed; retrying with compatible encodings");
++    } else {
++      abort_connection_with_unexpected_error(e);
++    }
+   } catch (rfb::auth_cancelled& e) {
++    if (cc->persistentWindow) plcEvent(plc::Event::AuthCancelled);
+     vlog.info("%s", e.what());
+     if (cc->persistentWindow)
+       abort_connection("%s", e.what());
+     else
+       disconnect();
+   } catch (rfb::auth_error& e) {
++    if (cc->persistentWindow) plcEvent(plc::Event::AuthFailed);
+     cc->resetPassword();
+     vlog.error(_("Authentication failed: %s"), e.what());
+     abort_connection(_("Failed to authenticate with the server. Reason "
+@@ -366,13 +405,22 @@ void CConn::resetPassword()
+ bool CConn::showMsgBox(rfb::MsgBoxFlags flags, const char *title,
+                        const char *text)
+ {
+-    return dlg.showMsgBox(flags, title, text);
++    // Do not time out while the user is answering a security prompt.
++    startup.pause(plc::StartupDeadline::Clock::now());
++    try {
++      bool result = dlg.showMsgBox(flags, title, text);
++      startup.resume(plc::StartupDeadline::Clock::now());
++      return result;
++    } catch (...) { startup.resume(plc::StartupDeadline::Clock::now()); throw; }
+ }
+ 
+ void CConn::getUserPasswd(bool secure, std::string *user,
+                           std::string *password)
+ {
+-    dlg.getUserPasswd(secure, user, password);
++    startup.pause(plc::StartupDeadline::Clock::now());
++    try { dlg.getUserPasswd(secure, user, password); }
++    catch (...) { startup.resume(plc::StartupDeadline::Clock::now()); throw; }
++    startup.resume(plc::StartupDeadline::Clock::now());
+ }
+ 
+ // initDone() is called when the serverInit message has been received.  At
+@@ -386,6 +434,7 @@ void CConn::initDone()
+     fullColour.setParam(true);
+ 
+   if (persistentWindow) {
++    startup.start(plc::StartupDeadline::Phase::FirstFrame, plc::StartupDeadline::Clock::now());
+     desktop = persistentWindow;
+     desktop->attachConnection(server.width(), server.height(), this);
+   } else {
+@@ -423,6 +472,8 @@ void CConn::framebufferUpdateStart()
+ {
+   CConnection::framebufferUpdateStart();
+ 
++  updateUsedH264 = false;
++  updatePixels = 0;
+   // For bandwidth estimate
+   gettimeofday(&updateStartTime, nullptr);
+   updateStartPos = sock->inStream().pos();
+@@ -443,6 +494,15 @@ void CConn::framebufferUpdateEnd()
+   CConnection::framebufferUpdateEnd();
+ 
+   updateCount++;
++  // Upstream flushes decoder workers before returning from framebufferUpdateEnd.
++  // A successfully decoded H.264 rectangle is evidence of server support;
++  // a preference list alone is not capability negotiation.
++  if (persistentWindow && allowH264) {
++    bool seen = codecPolicy.seenH264();
++    codecPolicy.update(plc::CodecPolicy::Clock::now(), updatePixels,
++                       uint64_t(server.width()) * server.height(), updateUsedH264);
++    if (!seen && codecPolicy.seenH264()) plcEvent(plc::Event::H264Observed);
++  }
+ 
+   // Calculate bandwidth everything managed to maintain during this update
+   gettimeofday(&now, nullptr);
+@@ -466,6 +526,9 @@ void CConn::framebufferUpdateEnd()
+       core::Region(core::Rect(0, 0, server.width(), server.height()))
+         .subtract(initialCoverage).is_empty()) {
+     firstCompleteFrame = true;
++    startup.stop();
++    Fl::remove_timeout(checkStartupTimeout, this);
++    plcEvent(plc::Event::FrameReady);
+     if (persistentWindow)
+       desktop->frameReady();
+   }
+@@ -548,10 +611,14 @@ bool CConn::dataRect(const core::Rect& r, int encoding)
+   if (encoding != rfb::encodingCopyRect)
+     lastServerEncoding = encoding;
+ 
++  if (persistentWindow && !allowH264 && encoding == rfb::encodingH264)
++    throw rfb::protocol_error("Server used disabled H.264 encoding");
+   ret = CConnection::dataRect(r, encoding);
+ 
+   if (ret) {
+     pixelCount += r.area();
++    if (encoding != rfb::encodingCopyRect) updatePixels += r.area();
++    if (encoding == rfb::encodingH264) updateUsedH264 = true;
+     if (persistentWindow && !firstCompleteFrame && encoding != rfb::encodingCopyRect)
+       initialCoverage.assign_union(core::Region(r));
+   }
+@@ -615,10 +682,13 @@ void CConn::updateEncoding()
+   int encNum;
+ 
+   if (autoSelect)
+-    encNum = rfb::encodingTight;
++    encNum = persistentWindow && allowH264 && codecPolicy.preferH264() &&
++             rfb::Decoder::supported(rfb::encodingH264) ? rfb::encodingH264 : rfb::encodingTight;
+   else
+     encNum = rfb::encodingNum(::preferredEncoding.getValueStr().c_str());
+ 
++  if (persistentWindow && !allowH264 && encNum == rfb::encodingH264)
++    encNum = rfb::encodingTight;
+   if (encNum != -1)
+     setPreferredEncoding(encNum);
+ }
+@@ -676,7 +746,7 @@ void CConn::updatePixelFormat()
+ 
+   // If the bandwidth drops below 256 Kbps, we switch to palette mode.
+   if (autoSelect) {
+-    useFullColour = (bpsEstimate > 256000);
++    useFullColour = (persistentWindow && allowH264 && codecPolicy.preferH264() && rfb::Decoder::supported(rfb::encodingH264)) || (bpsEstimate > 256000);
+     if (useFullColour != (server.pf() == fullColourPF)) {
+       if (useFullColour)
+         vlog.info(_("Throughput %d kbit/s - full color is now enabled"),
+diff --git a/vncviewer/CConn.h b/vncviewer/CConn.h
+index d5d16a5..4f93c32 100644
+--- a/vncviewer/CConn.h
++++ b/vncviewer/CConn.h
+@@ -29,6 +29,8 @@
+ #include <core/Region.h>
+ 
+ #include "UserDialog.h"
++#include "PlcStartup.h"
++#include "PlcCodecPolicy.h"
+ 
+ namespace network { class Socket; }
+ 
+@@ -103,6 +105,11 @@ private:
+   static void handleUpdateTimeout(void *data);
+   static void savePreviewTimeout(void *data);
+   void capturePreview();
++  static void checkStartupTimeout(void* data);
++  plc::StartupDeadline startup;
++  plc::CodecPolicy codecPolicy;
++  uint64_t updatePixels = 0;
++  bool updateUsedH264 = false;
+ 
+ private:
+   std::string serverHost;
+diff --git a/vncviewer/CMakeLists.txt b/vncviewer/CMakeLists.txt
+index fe92acb..b00e7a6 100644
+--- a/vncviewer/CMakeLists.txt
++++ b/vncviewer/CMakeLists.txt
+@@ -14,6 +14,7 @@ add_executable(vncviewer
+   CConn.cxx
+   PlcTcp.cxx
+   PlcPreview.cxx
++  PlcDiagnostics.cxx
+   DesktopWindow.cxx
+   EmulateMB.cxx
+   UserDialog.cxx
+diff --git a/vncviewer/PlcCodecPolicy.h b/vncviewer/PlcCodecPolicy.h
+new file mode 100644
+index 0000000..963cc2a
+--- /dev/null
++++ b/vncviewer/PlcCodecPolicy.h
+@@ -0,0 +1,32 @@
++// GPL-2.0-or-later. Conservative, per-session encoding preference only.
++#pragma once
++#include <chrono>
++#include <cstdint>
++namespace plc {
++class CodecPolicy {
++public:
++  using Clock=std::chrono::steady_clock;
++  // Server chooses an encoding from the advertised list, not a capability handshake.
++  // Probe after 3 large, closely spaced updates; abandon after 3 non-H264
++  // non-empty updates. A server already sending H264 is direct evidence of support.
++  void update(Clock::time_point now, uint64_t pixels, uint64_t area, bool usedH264) {
++    if(usedH264) { observed=true; probing=false; return; }
++    if(observed || exhausted || !pixels || !area) return;
++    if(probing) {
++      if(++probeUpdates>=3) { probing=false; exhausted=true; }
++      return;
++    }
++    if(pixels >= (area+1)/2) {
++      streak = havePrevious && now-last <= std::chrono::milliseconds(500) ? streak+1 : 1;
++      last=now;havePrevious=true;
++      if(streak>=3) probing=true;
++    } else { streak=0;havePrevious=false; }
++  }
++  bool preferH264() const { return observed || probing; }
++  bool seenH264() const { return observed; }
++private:
++  bool observed=false, probing=false, exhausted=false, havePrevious=false;
++  unsigned streak=0, probeUpdates=0;
++  Clock::time_point last{};
++};
++}
+diff --git a/vncviewer/PlcDiagnostics.cxx b/vncviewer/PlcDiagnostics.cxx
+new file mode 100644
+index 0000000..74030a0
+--- /dev/null
++++ b/vncviewer/PlcDiagnostics.cxx
+@@ -0,0 +1,66 @@
++// GPL-2.0-or-later
++#include "PlcDiagnostics.h"
++#include <cstdio>
++#include <ctime>
++#ifdef _WIN32
++#include <windows.h>
++#endif
++namespace {
++const char* code(plc::Event e) {
++  using E = plc::Event;
++  switch (e) {
++    case E::Attempt: return "connect_attempt";
++    case E::TcpConnected: return "tcp_connected";
++    case E::TcpFailed: return "tcp_failed";
++    case E::HandshakeTimeout: return "rfb_handshake_timeout";
++    case E::FrameTimeout: return "first_frame_timeout";
++    case E::FrameReady: return "frame_ready";
++    case E::TransportLost: return "transport_lost";
++    case E::AuthFailed: return "auth_failed";
++    case E::AuthCancelled: return "auth_cancelled";
++    case E::SessionFailed: return "session_failed";
++    case E::H264Observed: return "h264_observed";
++    case E::H264Disabled: return "h264_disabled_after_decode_error";
++    case E::Closed: return "session_closed";
++    case E::KeepaliveUnavailable: return "keepalive_unavailable";
++  }
++  return "unknown";
++}
++FILE* openFile(const std::string& path, bool truncate) {
++#ifdef _WIN32
++  int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path.c_str(),-1,nullptr,0);
++  if(n<=0) return nullptr;
++  std::wstring w(n,L'\0');
++  if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path.c_str(),-1,&w[0],n)) return nullptr;
++  return _wfopen(w.c_str(),truncate?L"wb":L"ab");
++#else
++  return fopen(path.c_str(),truncate?"wb":"ab");
++#endif
++}
++}
++namespace plc {
++bool appendEvent(const std::string& path, Event event) {
++  if(path.empty()) return false;
++  FILE* f=openFile(path,false);
++  if(!f) return false;
++  // One writer per profile (session mutex). Bound disk usage to 256 KiB.
++  if(fseek(f,0,SEEK_END)!=0) { fclose(f);return false; }
++  long size=ftell(f);
++  if(size<0) { fclose(f);return false; }
++  if(size>=256*1024-128) {
++    fclose(f);f=openFile(path,true);if(!f)return false;
++  }
++  const auto now=std::time(nullptr);
++  std::tm utc={};
++#ifdef _WIN32
++  if(gmtime_s(&utc,&now)!=0) { fclose(f);return false; }
++#else
++  if(!gmtime_r(&now,&utc)) { fclose(f);return false; }
++#endif
++  char stamp[32]={};
++  if(!std::strftime(stamp,sizeof(stamp),"%Y-%m-%dT%H:%M:%SZ",&utc)) { fclose(f);return false; }
++  bool ok=std::fprintf(f,"%s %s\n",stamp,code(event))>0;
++  if(fclose(f)!=0)ok=false;
++  return ok;
++}
++}
+diff --git a/vncviewer/PlcDiagnostics.h b/vncviewer/PlcDiagnostics.h
+new file mode 100644
+index 0000000..8543819
+--- /dev/null
++++ b/vncviewer/PlcDiagnostics.h
+@@ -0,0 +1,10 @@
++// Z-Passage extension, GPL-2.0-or-later.
++#pragma once
++#include <string>
++namespace plc {
++// Only fixed event codes: never log credentials, raw server text or framebuffer data.
++enum class Event { Attempt, TcpConnected, TcpFailed, HandshakeTimeout, FrameTimeout,
++                   FrameReady, TransportLost, AuthFailed, AuthCancelled, SessionFailed,
++                   H264Observed, H264Disabled, Closed, KeepaliveUnavailable };
++bool appendEvent(const std::string& path, Event event);
++}
+diff --git a/vncviewer/PlcStartup.h b/vncviewer/PlcStartup.h
+new file mode 100644
+index 0000000..b7cf1c6
+--- /dev/null
++++ b/vncviewer/PlcStartup.h
+@@ -0,0 +1,24 @@
++// GPL-2.0-or-later. Pure startup timing policy, independent of FLTK/RFB.
++#pragma once
++#include <chrono>
++namespace plc {
++class StartupDeadline {
++public:
++  using Clock=std::chrono::steady_clock;
++  enum class Phase { None, Handshake, FirstFrame };
++  void start(Phase p, Clock::time_point now) {
++    phase=p; paused=false;
++    until=now+std::chrono::seconds(p==Phase::Handshake?15:30);
++  }
++  void stop() { phase=Phase::None;paused=false; }
++  void pause(Clock::time_point now) { if(phase!=Phase::None && !paused) { remaining=until-now;paused=true; } }
++  void resume(Clock::time_point now) { if(paused) { until=now+remaining;paused=false; } }
++  bool expired(Clock::time_point now) const { return phase!=Phase::None && !paused && now>=until; }
++  Phase current() const { return phase; }
++private:
++  Phase phase=Phase::None;
++  bool paused=false;
++  Clock::time_point until{};
++  Clock::duration remaining{};
++};
++}
+diff --git a/vncviewer/PlcTcp.cxx b/vncviewer/PlcTcp.cxx
+index 27863c6..8423d98 100644
+--- a/vncviewer/PlcTcp.cxx
++++ b/vncviewer/PlcTcp.cxx
+@@ -3,10 +3,12 @@
+ #ifdef _WIN32
+ #include <winsock2.h>
+ #include <ws2tcpip.h>
++#include <mstcpip.h>
+ #else
+ #include <sys/socket.h>
+ #include <sys/select.h>
+ #include <netdb.h>
++#include <netinet/tcp.h>
+ #include <fcntl.h>
+ #include <unistd.h>
+ #include <cerrno>
+@@ -65,5 +67,21 @@ TcpAttempt::State TcpAttempt::poll(){
+   else {status=Failed;message="TCP connect failed ("+std::to_string(e)+")";}
+   return status;
+ }
++bool TcpAttempt::enableKeepalive(){
++  if(status!=Connected || fd<0) return false;
++  int one=1;
++  if(setsockopt(fd,SOL_SOCKET,SO_KEEPALIVE,reinterpret_cast<const char*>(&one),sizeof(one))!=0) return false;
++#ifdef _WIN32
++  tcp_keepalive values={1,15000,3000}; DWORD bytes=0;
++  return WSAIoctl(fd,SIO_KEEPALIVE_VALS,&values,sizeof(values),nullptr,0,&bytes,nullptr,nullptr)==0;
++#elif defined(__linux__)
++  int idle=15,interval=3,count=3;
++  return setsockopt(fd,IPPROTO_TCP,TCP_KEEPIDLE,&idle,sizeof(idle))==0 &&
++         setsockopt(fd,IPPROTO_TCP,TCP_KEEPINTVL,&interval,sizeof(interval))==0 &&
++         setsockopt(fd,IPPROTO_TCP,TCP_KEEPCNT,&count,sizeof(count))==0;
++#else
++  return true;
++#endif
++}
+ int TcpAttempt::take(){ if(status!=Connected) return -1; int s=fd;fd=-1;status=Failed;return s; }
+ }
+diff --git a/vncviewer/PlcTcp.h b/vncviewer/PlcTcp.h
+index c88dafe..a40cab2 100644
+--- a/vncviewer/PlcTcp.h
++++ b/vncviewer/PlcTcp.h
+@@ -12,6 +12,7 @@ public:
+   enum State { Pending, Connected, Failed };
+   State poll();
+   int take();
++  bool enableKeepalive();
+   const std::string& error() const { return message; }
+ private:
+   int fd;
+diff --git a/vncviewer/parameters.cxx b/vncviewer/parameters.cxx
+index 363d45b..f565f33 100644
+--- a/vncviewer/parameters.cxx
++++ b/vncviewer/parameters.cxx
+@@ -107,6 +107,9 @@ core::StringParameter
+ core::StringParameter
+   plcProfileId("PLCProfileId", "Stable saved PLC identifier for single-session activation", "");
+ 
++core::StringParameter
++  plcDiagnosticsPath("PLCDiagnosticsPath", "Local bounded PLC event log", "");
++
+ core::StringParameter
+   passwordFile("PasswordFile",
+                "Password file for VNC authentication",
+diff --git a/vncviewer/parameters.h b/vncviewer/parameters.h
+index 472a65a..18271b1 100644
+--- a/vncviewer/parameters.h
++++ b/vncviewer/parameters.h
+@@ -82,6 +82,7 @@ extern core::StringParameter plcPreviewPath;
+ extern core::StringParameter plcProtectedPasswordPath;
+ extern core::StringParameter plcProfileName;
+ extern core::StringParameter plcProfileId;
++extern core::StringParameter plcDiagnosticsPath;
+ 
+ #ifndef WIN32
+ extern core::StringParameter via;
+diff --git a/vncviewer/vncviewer.cxx b/vncviewer/vncviewer.cxx
+index 38857e7..0507ad5 100644
+--- a/vncviewer/vncviewer.cxx
++++ b/vncviewer/vncviewer.cxx
+@@ -74,6 +74,7 @@
+ #include "i18n.h"
+ #include "parameters.h"
+ #include "CConn.h"
++#include "PlcDiagnostics.h"
+ #include "DesktopWindow.h"
+ #include "ServerDialog.h"
+ #include "UserDialog.h"
+@@ -321,12 +322,14 @@ static void plc_mainloop(const char* vncserver)
+   while (!userClosed && !fatalError) {
+     exitMainloop = false;
+     transportLost = false;
++    plc::appendEvent(plcDiagnosticsPath.getValueStr(), plc::Event::Attempt);
+     window->setConnectionStatus("Connecting to PLC...");
+     CConn* cc = new CConn(window);
+ #ifdef WIN32
+     instance.setConnection(cc);
+ #endif
+-    cc->connect(vncserver);
++    try { cc->connect(vncserver); }
++    catch (const std::exception& e) { abort_connection_with_unexpected_error(e); }
+     while (!exitMainloop) {
+       int next = core::Timer::checkTimeouts();
+       if (next < 0)
+@@ -344,6 +347,7 @@ static void plc_mainloop(const char* vncserver)
+     if (userClosed || fatalError)
+       break;
+     if (!transportLost) {
++      plc::appendEvent(plcDiagnosticsPath.getValueStr(), plc::Event::SessionFailed);
+       // Authentication/protocol errors must not be retried blindly.
+ #ifdef WIN32
+       instance.setState(PlcInstance::State::Failed);
+@@ -357,6 +361,7 @@ static void plc_mainloop(const char* vncserver)
+ #ifdef WIN32
+     instance.setState(PlcInstance::State::Retrying);
+ #endif
++    plc::appendEvent(plcDiagnosticsPath.getValueStr(), plc::Event::TransportLost);
+     window->setConnectionStatus("Connection lost. Retrying in 2 seconds...");
+     const auto retryAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+     while (!userClosed && !fatalError && std::chrono::steady_clock::now() < retryAt) {
+@@ -370,6 +375,7 @@ static void plc_mainloop(const char* vncserver)
+   instance.stop();
+ #endif
+   delete window;
++  plc::appendEvent(plcDiagnosticsPath.getValueStr(), plc::Event::Closed);
+   free(exitError);
+   exitError = nullptr;
+   plcLoop = false;

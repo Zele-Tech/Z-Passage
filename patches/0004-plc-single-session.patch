@@ -1,0 +1,113 @@
+--- a/vncviewer/parameters.h
++++ b/vncviewer/parameters.h
+@@ -81,6 +81,7 @@
+ extern core::StringParameter plcPreviewPath;
+ extern core::StringParameter plcProtectedPasswordPath;
+ extern core::StringParameter plcProfileName;
++extern core::StringParameter plcProfileId;
+ 
+ #ifndef WIN32
+ extern core::StringParameter via;
+--- a/vncviewer/parameters.cxx
++++ b/vncviewer/parameters.cxx
+@@ -105,6 +105,9 @@
+   plcProfileName("PLCProfileName", "Saved PLC profile name", "");
+ 
+ core::StringParameter
++  plcProfileId("PLCProfileId", "Stable saved PLC identifier for single-session activation", "");
++
++core::StringParameter
+   passwordFile("PasswordFile",
+                "Password file for VNC authentication",
+                "");
+--- a/vncviewer/vncviewer.cxx
++++ b/vncviewer/vncviewer.cxx
+@@ -193,13 +193,78 @@
+   fl_message("%s", about_text());
+ }
+ 
++#ifdef WIN32
++// Named kernel objects keep ownership in the HMI process, not the manager.
++// Windows releases them when the process terminates, including crashes.
++class PlcInstance {
++public:
++  PlcInstance() : lock(nullptr), activate(nullptr), window(nullptr) {}
++  ~PlcInstance() {
++    Fl::remove_timeout(poll, this);
++    if (lock) CloseHandle(lock);
++    if (activate) CloseHandle(activate);
++  }
++  bool acquire(const std::string& id) {
++    if (id.empty()) return true; // Standalone upstream-style invocation.
++    if (id.size() != 32 || id.find_first_not_of("0123456789abcdef") != std::string::npos)
++      throw std::runtime_error("Invalid PLC profile ID");
++    const std::string base = "Local\\ZeleTech.ZPassage.HMI." + id;
++    activate = CreateEventA(nullptr, FALSE, FALSE, (base + ".Activate").c_str());
++    if (!activate) throw std::runtime_error("Cannot create PLC activation event");
++    lock = CreateMutexA(nullptr, FALSE, (base + ".Session").c_str());
++    const DWORD result = GetLastError();
++    if (!lock) throw std::runtime_error("Cannot create PLC session lock");
++    if (result == ERROR_ALREADY_EXISTS) {
++      if (!SetEvent(activate)) throw std::runtime_error("Cannot activate PLC session");
++      return false;
++    }
++    return true;
++  }
++  void watch(DesktopWindow* w) {
++    window = w;
++    if (activate) Fl::add_timeout(0.1, poll, this);
++  }
++  void stop() { Fl::remove_timeout(poll, this); window = nullptr; }
++private:
++  static void poll(void* data) {
++    auto* self = static_cast<PlcInstance*>(data);
++    if (!self->window) return;
++    if (WaitForSingleObject(self->activate, 0) == WAIT_OBJECT_0) {
++      HWND hwnd = fl_xid(self->window);
++      if (hwnd) {
++        if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
++        if (!SetForegroundWindow(hwnd)) {
++          FLASHWINFO flash = {sizeof(FLASHWINFO), hwnd, FLASHW_TRAY, 3, 0};
++          FlashWindowEx(&flash);
++        }
++      }
++    }
++    Fl::repeat_timeout(0.1, poll, data);
++  }
++  HANDLE lock, activate;
++  DesktopWindow* window;
++};
++#endif
++
+ // One independently owned HMI window per viewer process. Only the RFB
+ // connection and its viewport are recreated on a transport failure.
+ static void plc_mainloop(const char* vncserver)
+ {
++#ifdef WIN32
++  PlcInstance instance;
++  try {
++    if (!instance.acquire(plcProfileId.getValueStr())) return;
++  } catch (const std::exception& e) {
++    fl_alert("%s", e.what());
++    return;
++  }
++#endif
+   plcLoop = true;
+   userClosed = false;
+   DesktopWindow* window = new DesktopWindow(800, 600, nullptr);
++#ifdef WIN32
++  instance.watch(window);
++#endif
+   while (!userClosed && !fatalError) {
+     exitMainloop = false;
+     transportLost = false;
+@@ -235,6 +300,9 @@
+       }
+     }
+   }
++#ifdef WIN32
++  instance.stop();
++#endif
+   delete window;
+   free(exitError);
+   exitError = nullptr;

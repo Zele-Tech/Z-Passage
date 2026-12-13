@@ -1,0 +1,49 @@
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+index 16b2574..8a3971a 100644
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -169,15 +169,17 @@ void DesktopWindow::restorePlcPlacement()
+   auto name = plcPlacementName(); if (name.empty()) return;
+   PlcPlacementRecord r = {}; DWORD size = sizeof(r);
+   if (RegGetValueW(HKEY_CURRENT_USER, plcPlacementKey, name.c_str(), RRF_RT_REG_BINARY,
+-                   nullptr, &r, &size) != ERROR_SUCCESS || size != sizeof(r) || !validPlacement(r))
++                   nullptr, &r, &size) != ERROR_SUCCESS || size != sizeof(r) || !validPlacement(r)) {
++    if (plcStartupFullscreen) { fullscreen_on(); fullScreen.setParam(true); }
+     return;
++  }
+   HWND hwnd = fl_xid(this); if (!hwnd) return;
+   HMONITOR monitor = findPlcMonitor(r.monitor);
+   const bool missing = !monitor;
+   if (missing) monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+   if (!placePlcWindow(hwnd, monitor, r.x, r.y, r.w, r.h, missing)) return;
+   savePlcPlacement(); // remember normal rectangle before fullscreen
+-  if (r.fullscreen && !missing) fullscreen_on();
++  if ((r.fullscreen || plcStartupFullscreen) && !missing) { fullscreen_on(); fullScreen.setParam(true); }
+   savePlcPlacement();
+ }
+ 
+diff --git a/vncviewer/parameters.cxx b/vncviewer/parameters.cxx
+index 5db0205..7e4cb3b 100644
+--- a/vncviewer/parameters.cxx
++++ b/vncviewer/parameters.cxx
+@@ -110,6 +110,7 @@ core::StringParameter
+ core::StringParameter
+   plcDiagnosticsPath("PLCDiagnosticsPath", "Local bounded PLC event log", "");
+ 
++core::BoolParameter plcStartupFullscreen("PLCStartupFullscreen", "Force fullscreen on the saved monitor at logon", false);
+ core::BoolParameter plcAutoReconnect("PLCAutoReconnect", "Automatically retry failed PLC sessions", true);
+ core::IntParameter plcRetrySeconds("PLCRetrySeconds", "Delay between PLC attempts", 2, 2, 10);
+ core::IntParameter plcRetryLimit("PLCRetryLimit", "Maximum retries (0 unlimited)", 0, 0, 20);
+diff --git a/vncviewer/parameters.h b/vncviewer/parameters.h
+index da7982b..a317522 100644
+--- a/vncviewer/parameters.h
++++ b/vncviewer/parameters.h
+@@ -84,7 +84,7 @@ extern core::StringParameter plcProfileName;
+ extern core::StringParameter plcProfileId;
+ extern core::StringParameter plcDiagnosticsPath;
+ extern core::StringParameter plcLanguage;
+-extern core::BoolParameter plcAutoReconnect;
++extern core::BoolParameter plcAutoReconnect, plcStartupFullscreen;
+ extern core::IntParameter plcRetrySeconds, plcRetryLimit;
+ const char* plcText(const char* hr, const char* en);
+ 

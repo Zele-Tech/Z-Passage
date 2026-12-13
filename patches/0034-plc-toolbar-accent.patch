@@ -1,0 +1,77 @@
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -24,6 +24,7 @@
+ #endif
+ 
+ #include <algorithm>
++#include <cmath>
+ 
+ #include <assert.h>
+ #include <stdio.h>
+@@ -913,6 +914,39 @@
+   if (t->policy.visible) t->owner->updatePlcMenu();
+   if (!was&&t->policy.visible) InvalidateRect(hwnd,nullptr,FALSE);
+ }
++static COLORREF plcToolbarAccent() {
++  wchar_t local[MAX_PATH];
++  DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
++  if (length && length < MAX_PATH) {
++    std::wstring path = std::wstring(local) + L"\\Zele-Tech\\Z-Passage\\accent-v1.txt";
++    if (FILE* file = _wfopen(path.c_str(), L"rb")) {
++      char value[7] = {};
++      size_t count = fread(value, 1, sizeof(value), file);
++      fclose(file);
++      if (count == 6 && strspn(value, "0123456789abcdefABCDEF") == 6) {
++        unsigned long rgb = strtoul(value, nullptr, 16);
++        return RGB((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
++      }
++    }
++  }
++  DWORD argb = 0;
++  BOOL opaque = FALSE;
++  if (SUCCEEDED(DwmGetColorizationColor(&argb, &opaque)))
++    return RGB((argb >> 16) & 255, (argb >> 8) & 255, argb & 255);
++  return GetSysColor(COLOR_HIGHLIGHT);
++}
++
++static COLORREF plcToolbarAccentText(COLORREF color) {
++  auto linear = [](BYTE component) {
++    double value = component / 255.0;
++    return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
++  };
++  double luminance = 0.2126 * linear(GetRValue(color)) +
++                     0.7152 * linear(GetGValue(color)) +
++                     0.0722 * linear(GetBValue(color));
++  return luminance >= 0.1791287847 ? RGB(0,0,0) : RGB(255,255,255);
++}
++
+ static void paintToolbar(HWND hwnd, ToolbarState* t) {
+   PAINTSTRUCT ps={}; HDC dc=BeginPaint(hwnd,&ps); RECT r={}; GetClientRect(hwnd,&r);
+   COLORREF bg=t->dark?RGB(33,40,44):RGB(245,247,248), fg=t->dark?RGB(239,244,245):RGB(30,38,42);
+@@ -927,11 +961,22 @@
+     RECT cell=toolRect(i,r.right,r.bottom);
+     bool selected=(i==0&&t->fit)||(i==1&&t->fullscreen)||(i==5&&t->readonly)||(i==6&&t->policy.pinned);
+     bool disabled=(i==2||i==3)&&!t->ready;
+-    if (i==t->hover || selected) {
+-      COLORREF fill=high?GetSysColor(COLOR_HIGHLIGHT):(selected?(t->dark?RGB(25,88,80):RGB(199,232,225)):(t->dark?RGB(57,66,70):RGB(225,230,232)));
++    bool hovered = i == t->hover && !disabled;
++    COLORREF text = fg;
++    if (hovered || selected) {
++      COLORREF fill;
++      if (high) {
++        fill = GetSysColor(COLOR_HIGHLIGHT);
++        text = GetSysColor(COLOR_HIGHLIGHTTEXT);
++      } else if (hovered) {
++        fill = plcToolbarAccent();
++        text = plcToolbarAccentText(fill);
++      } else {
++        fill = t->dark ? RGB(25,88,80) : RGB(199,232,225);
++      }
+       HBRUSH b=CreateSolidBrush(fill); FillRect(dc,&cell,b); DeleteObject(b);
+     }
+-    SetTextColor(dc,disabled?GetSysColor(COLOR_GRAYTEXT):((high&&(i==t->hover||selected))?GetSysColor(COLOR_HIGHLIGHTTEXT):fg));
++    SetTextColor(dc,disabled?GetSysColor(COLOR_GRAYTEXT):text);
+     DrawTextW(dc,glyphs[i],-1,&cell,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+   }
+   SelectObject(dc,prev); DeleteObject(font); EndPaint(hwnd,&ps);

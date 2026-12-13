@@ -1,0 +1,360 @@
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+index 273137d..96e3cd5 100644
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -49,6 +49,7 @@
+ #include "fltk/event_dispatch_handler.h"
+ 
+ #include <FL/Fl.H>
++#include <FL/Fl_Button.H>
+ #include <FL/Fl_Image_Surface.H>
+ #include <FL/Fl_Scrollbar.H>
+ #include <FL/fl_draw.H>
+@@ -225,7 +226,7 @@ void DesktopWindow::savePlcPlacement()
+ 
+ DesktopWindow::DesktopWindow(int w, int h, CConn* cc_)
+   : Fl_Window(w, h), cc(cc_), viewportGroup(nullptr),
+-    connectionStatus("Connecting to PLC..."), viewport(nullptr), offscreen(nullptr),
++    connectionStatus(plcText("Povezivanje s PLC-om…", "Connecting to PLC...")), viewport(nullptr), offscreen(nullptr),
+     firstUpdate(true),
+     delayedFullscreen(false), sentDesktopSize(false),
+     pendingRemoteResize(false), lastResize({0, 0}),
+@@ -253,6 +254,17 @@ DesktopWindow::DesktopWindow(int w, int h, CConn* cc_)
+ 
+   group->end();
+ 
++  if (plcPersistentWindow) {
++    retryButton = new Fl_Button(0, 0, 1, 1);
++    retryButton->hide();
++    retryButton->callback([](Fl_Widget*, void* data) {
++      auto* self = static_cast<DesktopWindow*>(data);
++      const bool paused = toggle_plc_retry();
++      self->setRetryControl(true, paused);
++      self->setConnectionStatus(paused ? plcText("Ponovno povezivanje pauzirano.", "Reconnection paused.") :
++          plcText("Nastavljanje povezivanja…", "Resuming connection..."));
++    }, this);
++  }
+   callback(handleClose, this);
+ 
+   updateCaption();
+@@ -444,7 +456,7 @@ void DesktopWindow::attachConnection(int width, int height, CConn* connection)
+   viewportGroup->begin();
+   viewport = new Viewport(width, height, cc);
+   Fl_Group::current(previous);
+-  setConnectionStatus("Waiting for HMI...");
++  setConnectionStatus(plcText("Čekanje HMI prikaza…", "Waiting for HMI..."));
+   updateCaption();
+   repositionWidgets();
+ }
+@@ -466,7 +478,7 @@ void DesktopWindow::detachConnection()
+   }
+   cc = nullptr;
+   cursor(FL_CURSOR_DEFAULT);
+-  setConnectionStatus("Connection lost. Reconnecting...");
++  setConnectionStatus(plcText("Veza prekinuta. Ponovno povezivanje…", "Connection lost. Reconnecting..."));
+   repositionWidgets();
+ }
+ 
+@@ -476,8 +488,20 @@ void DesktopWindow::setConnectionStatus(const char* status)
+   redraw();
+ }
+ 
++void DesktopWindow::setRetryControl(bool available, bool paused)
++{
++  if (!retryButton) return;
++  retryButton->copy_label(paused ? plcText("Nastavi povezivanje", "Resume reconnect") :
++                                   plcText("Pauziraj povezivanje", "Pause reconnect"));
++  if (available) retryButton->show();
++  else retryButton->hide();
++  repositionWidgets();
++  redraw();
++}
++
+ void DesktopWindow::frameReady()
+ {
++  setRetryControl(false, false);
+   connectionStatus.clear();
+   redraw();
+ }
+@@ -692,8 +716,11 @@ void DesktopWindow::draw()
+     fl_rectf(0, 0, w(), h(), 24, 30, 36);
+     fl_color(FL_WHITE);
+     fl_font(FL_HELVETICA, 16);
+-    fl_draw(connectionStatus.c_str(), 12, 12, w()-24, h()-24,
++    const bool hasButton = retryButton && retryButton->visible();
++    fl_draw(connectionStatus.c_str(), 12, 12, std::max(1, w()-24),
++            std::max(1, hasButton ? retryButton->y()-24 : h()-24),
+             FL_ALIGN_CENTER | FL_ALIGN_WRAP);
++    if (hasButton) draw_child(*retryButton);
+     return;
+   }
+ 
+@@ -1793,6 +1820,10 @@ void DesktopWindow::remoteResize()
+ void DesktopWindow::repositionWidgets()
+ {
+   int new_x, new_y;
++  if (retryButton) {
++    const int bw = std::max(1, std::min(240, w()-24));
++    retryButton->resize((w()-bw)/2, std::max(0, h()/2+20), bw, 34);
++  }
+   if (!viewport) {
+     hscroll->hide();
+     vscroll->hide();
+diff --git a/vncviewer/DesktopWindow.h b/vncviewer/DesktopWindow.h
+index b116ace..317cc7d 100644
+--- a/vncviewer/DesktopWindow.h
++++ b/vncviewer/DesktopWindow.h
+@@ -35,6 +35,7 @@ class Surface;
+ class Viewport;
+ 
+ class Fl_Scrollbar;
++class Fl_Button;
+ 
+ class DesktopWindow : public Fl_Window {
+ public:
+@@ -47,6 +48,7 @@ public:
+   void detachConnection();
+   void frameReady();
+   void setConnectionStatus(const char* status);
++  void setRetryControl(bool available, bool paused);
+ 
+   // Most efficient format (from DesktopWindow's point of view)
+   const rfb::PixelFormat &getPreferredPF();
+@@ -135,6 +137,7 @@ private:
+   CConn* cc;
+   Fl_Group* viewportGroup;
+   std::string connectionStatus;
++  Fl_Button* retryButton = nullptr;
+ #ifdef WIN32
+   std::wstring plcFullscreenMonitor;
+   std::wstring plcNormalMonitor;
+diff --git a/vncviewer/PlcDiagnostics.cxx b/vncviewer/PlcDiagnostics.cxx
+index 74030a0..67f595f 100644
+--- a/vncviewer/PlcDiagnostics.cxx
++++ b/vncviewer/PlcDiagnostics.cxx
+@@ -23,6 +23,8 @@ const char* code(plc::Event e) {
+     case E::H264Disabled: return "h264_disabled_after_decode_error";
+     case E::Closed: return "session_closed";
+     case E::KeepaliveUnavailable: return "keepalive_unavailable";
++    case E::RetryPaused: return "retry_paused";
++    case E::RetryResumed: return "retry_resumed";
+   }
+   return "unknown";
+ }
+diff --git a/vncviewer/PlcDiagnostics.h b/vncviewer/PlcDiagnostics.h
+index 8543819..6e37320 100644
+--- a/vncviewer/PlcDiagnostics.h
++++ b/vncviewer/PlcDiagnostics.h
+@@ -5,6 +5,6 @@ namespace plc {
+ // Only fixed event codes: never log credentials, raw server text or framebuffer data.
+ enum class Event { Attempt, TcpConnected, TcpFailed, HandshakeTimeout, FrameTimeout,
+                    FrameReady, TransportLost, AuthFailed, AuthCancelled, SessionFailed,
+-                   H264Observed, H264Disabled, Closed, KeepaliveUnavailable };
++                   H264Observed, H264Disabled, Closed, KeepaliveUnavailable, RetryPaused, RetryResumed };
+ bool appendEvent(const std::string& path, Event event);
+ }
+diff --git a/vncviewer/PlcRetryGate.h b/vncviewer/PlcRetryGate.h
+new file mode 100644
+index 0000000..b3289bb
+--- /dev/null
++++ b/vncviewer/PlcRetryGate.h
+@@ -0,0 +1,20 @@
++// GPL-2.0-or-later. Pure retry scheduling, independent of FLTK/RFB.
++#pragma once
++#include <chrono>
++namespace plc {
++class RetryGate {
++public:
++  using Clock = std::chrono::steady_clock;
++  void failed(Clock::time_point now) { next = now + std::chrono::seconds(2); }
++  bool toggle(Clock::time_point now) {
++    paused = !paused;
++    if (!paused) next = now; // explicit resume is immediate
++    return paused;
++  }
++  bool isPaused() const { return paused; }
++  bool canAttempt(Clock::time_point now) const { return !paused && now >= next; }
++private:
++  bool paused = false;
++  Clock::time_point next = Clock::time_point::min();
++};
++}
+diff --git a/vncviewer/parameters.cxx b/vncviewer/parameters.cxx
+index f565f33..613c3a0 100644
+--- a/vncviewer/parameters.cxx
++++ b/vncviewer/parameters.cxx
+@@ -110,6 +110,13 @@ core::StringParameter
+ core::StringParameter
+   plcDiagnosticsPath("PLCDiagnosticsPath", "Local bounded PLC event log", "");
+ 
++core::StringParameter
++  plcLanguage("PLCLanguage", "Z-Passage interface language (hr/en)", "en");
++
++const char* plcText(const char* hr, const char* en) {
++  return plcLanguage.getValueStr() == "hr" ? hr : en;
++}
++
+ core::StringParameter
+   passwordFile("PasswordFile",
+                "Password file for VNC authentication",
+diff --git a/vncviewer/parameters.h b/vncviewer/parameters.h
+index 18271b1..bab9b3e 100644
+--- a/vncviewer/parameters.h
++++ b/vncviewer/parameters.h
+@@ -83,6 +83,8 @@ extern core::StringParameter plcProtectedPasswordPath;
+ extern core::StringParameter plcProfileName;
+ extern core::StringParameter plcProfileId;
+ extern core::StringParameter plcDiagnosticsPath;
++extern core::StringParameter plcLanguage;
++const char* plcText(const char* hr, const char* en);
+ 
+ #ifndef WIN32
+ extern core::StringParameter via;
+diff --git a/vncviewer/vncviewer.cxx b/vncviewer/vncviewer.cxx
+index 0507ad5..e5bb3f2 100644
+--- a/vncviewer/vncviewer.cxx
++++ b/vncviewer/vncviewer.cxx
+@@ -75,6 +75,7 @@
+ #include "parameters.h"
+ #include "CConn.h"
+ #include "PlcDiagnostics.h"
++#include "PlcRetryGate.h"
+ #include "DesktopWindow.h"
+ #include "ServerDialog.h"
+ #include "UserDialog.h"
+@@ -99,6 +100,7 @@ static bool fatalError = false;
+ static bool plcLoop = false;
+ static bool transportLost = false;
+ static bool userClosed = false;
++static plc::RetryGate retryGate;
+ 
+ static const char *about_text()
+ {
+@@ -183,6 +185,18 @@ void connection_lost(const char* reason)
+   abort_connection("%s", reason);
+ }
+ 
++bool toggle_plc_retry()
++{
++  if (!plcLoop || userClosed || fatalError) return retryGate.isPaused();
++  bool paused = retryGate.toggle(plc::RetryGate::Clock::now());
++  plc::appendEvent(plcDiagnosticsPath.getValueStr(), paused ? plc::Event::RetryPaused : plc::Event::RetryResumed);
++  // Cancel only an in-progress startup. The window owns the control;
++  // once a valid frame arrives the button is hidden and cannot stop live input.
++  if (paused && !exitMainloop)
++    connection_lost("Retry paused by user");
++  return paused;
++}
++
+ bool should_disconnect()
+ {
+   return exitMainloop;
+@@ -207,7 +221,7 @@ public:
+       if (alive) ResetEvent(alive);
+       ReleaseMutex(lock);
+     }
+-    for (HANDLE h : {lock, activate, connected, retrying, failed, preview, alive})
++    for (HANDLE h : {lock, activate, connected, retrying, failed, preview, alive, paused})
+       if (h) CloseHandle(h);
+   }
+   bool acquire(const std::string& id) {
+@@ -231,19 +245,21 @@ public:
+     retrying = CreateEventA(nullptr, TRUE, FALSE, (base + ".Retrying").c_str());
+     failed = CreateEventA(nullptr, TRUE, FALSE, (base + ".Failed").c_str());
+     preview = CreateEventA(nullptr, FALSE, FALSE, (base + ".RefreshPreview").c_str());
++    paused = CreateEventA(nullptr, TRUE, FALSE, (base + ".Paused").c_str());
+     alive = CreateEventA(nullptr, TRUE, FALSE, (base + ".Alive").c_str());
+-    if (!connected || !retrying || !failed || !preview || !alive)
++    if (!connected || !retrying || !failed || !preview || !alive || !paused)
+       throw std::runtime_error("Cannot create PLC session events");
+     ResetEvent(preview);
+     setState(State::Connecting);
+     SetEvent(alive);
+     return true;
+   }
+-  enum class State { Connecting, Connected, Retrying, Failed };
++  enum class State { Connecting, Connected, Retrying, Failed, Paused };
+   void setState(State state) {
+     if (connected) (state == State::Connected ? SetEvent : ResetEvent)(connected);
+     if (retrying) (state == State::Retrying ? SetEvent : ResetEvent)(retrying);
+     if (failed) (state == State::Failed ? SetEvent : ResetEvent)(failed);
++    if (paused) (state == State::Paused ? SetEvent : ResetEvent)(paused);
+   }
+   void setConnection(CConn* c) { connection = c; }
+   void watch(DesktopWindow* w) {
+@@ -286,7 +302,7 @@ private:
+     Fl::repeat_timeout(0.1, poll, data);
+   }
+   HANDLE lock = nullptr, activate = nullptr, connected = nullptr,
+-         retrying = nullptr, failed = nullptr, preview = nullptr, alive = nullptr;
++         retrying = nullptr, failed = nullptr, preview = nullptr, alive = nullptr, paused = nullptr;
+   bool owned = false;
+   int placementTicks = 0;
+   DesktopWindow* window = nullptr;
+@@ -309,6 +325,7 @@ static void plc_mainloop(const char* vncserver)
+ #endif
+   plcLoop = true;
+   userClosed = false;
++  retryGate = plc::RetryGate();
+ #ifdef WIN32
+   if (!plcProfileId.getValueStr().empty()) {
+     fullScreen.setParam(false);
+@@ -323,7 +340,8 @@ static void plc_mainloop(const char* vncserver)
+     exitMainloop = false;
+     transportLost = false;
+     plc::appendEvent(plcDiagnosticsPath.getValueStr(), plc::Event::Attempt);
+-    window->setConnectionStatus("Connecting to PLC...");
++    window->setConnectionStatus(plcText("Povezivanje s PLC-om…", "Connecting to PLC..."));
++    window->setRetryControl(true, false);
+     CConn* cc = new CConn(window);
+ #ifdef WIN32
+     instance.setConnection(cc);
+@@ -352,20 +370,29 @@ static void plc_mainloop(const char* vncserver)
+ #ifdef WIN32
+       instance.setState(PlcInstance::State::Failed);
+ #endif
+-      window->setConnectionStatus(exitError ? exitError : "Session ended.");
++      window->setRetryControl(false, false);
++      window->setConnectionStatus(exitError ? exitError : plcText("Sesija završena.", "Session ended."));
+       while (!userClosed && !fatalError && Fl::wait() >= 0.0) {}
+       break;
+     }
+     free(exitError);
+     exitError = nullptr;
++    if (!retryGate.isPaused()) plc::appendEvent(plcDiagnosticsPath.getValueStr(), plc::Event::TransportLost);
++    retryGate.failed(plc::RetryGate::Clock::now());
++    bool wasPaused = !retryGate.isPaused(); // force initial status update
++    while (!userClosed && !fatalError) {
++      const bool paused = retryGate.isPaused();
++      if (paused != wasPaused) {
+ #ifdef WIN32
+-    instance.setState(PlcInstance::State::Retrying);
++        instance.setState(paused ? PlcInstance::State::Paused : PlcInstance::State::Retrying);
+ #endif
+-    plc::appendEvent(plcDiagnosticsPath.getValueStr(), plc::Event::TransportLost);
+-    window->setConnectionStatus("Connection lost. Retrying in 2 seconds...");
+-    const auto retryAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+-    while (!userClosed && !fatalError && std::chrono::steady_clock::now() < retryAt) {
+-      if (Fl::wait(0.05) < 0.0) {
++        window->setRetryControl(true, paused);
++        window->setConnectionStatus(paused ? plcText("Ponovno povezivanje pauzirano.", "Reconnection paused.") :
++          plcText("Veza prekinuta. Ponovni pokušaj za 2 sekunde…", "Connection lost. Retrying in 2 seconds..."));
++        wasPaused = paused;
++      }
++      if (retryGate.canAttempt(plc::RetryGate::Clock::now())) break;
++      if (Fl::wait(paused ? 0.25 : 0.05) < 0.0) {
+         userClosed = true;
+         break;
+       }
+diff --git a/vncviewer/vncviewer.h b/vncviewer/vncviewer.h
+index ef28373..74e17f0 100644
+--- a/vncviewer/vncviewer.h
++++ b/vncviewer/vncviewer.h
+@@ -30,6 +30,7 @@ void abort_connection_with_unexpected_error(const std::exception &);
+ void disconnect();
+ void connection_lost(const char* reason);
+ bool should_disconnect();
++bool toggle_plc_retry();
+ 
+ void about_vncviewer();
+ 

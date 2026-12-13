@@ -1,0 +1,188 @@
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -663,17 +663,17 @@
+   maxNameSize = maxLen - strlen(labelFormat) + 2;
+ 
+   if (plcPersistentWindow && !plcProfileName.getValueStr().empty()) {
+-    copy_label((plcProfileName.getValueStr() + " - Z-Passage").c_str());
++    copy_label((plcProfileName.getValueStr() + " - Z-Passage").c_str());
+     return;
+   }
+   if (!cc) {
+-    copy_label(plcTargetName.empty() ? "Z-Passage" :
+-               (plcTargetName + " - Z-Passage").c_str());
++    copy_label(plcTargetName.empty() ? "Z-Passage" :
++               (plcTargetName + " - Z-Passage").c_str());
+     return;
+   }
+   name = cc->server.name();
+   if (plcPersistentWindow) {
+-    copy_label((name + " - Z-Passage").c_str());
++    copy_label((name + " - Z-Passage").c_str());
+     return;
+   }
+ 
+@@ -1095,7 +1095,7 @@
+     }
+     const auto id=plcProfileId.getValueStr();
+     if (exe.empty() || id.size()!=32 || id.find_first_not_of("0123456789abcdef")!=std::string::npos) {
+-      MessageBoxW(fl_xid(self),text.error,L"Z-Passage",MB_OK|MB_ICONERROR);
++      MessageBoxW(fl_xid(self),text.error,L"Z-Passage",MB_OK|MB_ICONERROR);
+       break;
+     }
+     const std::wstring args=L"--hmi-settings "+std::wstring(id.begin(),id.end());
+@@ -1108,7 +1108,7 @@
+     launch.lpParameters=args.c_str();
+     launch.nShow=SW_SHOWNORMAL;
+     if (!ShellExecuteExW(&launch))
+-      MessageBoxW(fl_xid(self),text.error,L"Z-Passage",MB_OK|MB_ICONERROR);
++      MessageBoxW(fl_xid(self),text.error,L"Z-Passage",MB_OK|MB_ICONERROR);
+     else if (launch.hProcess) {
+       // Transfer foreground permission to the requested editor, not to an unrelated manager.
+       const DWORD pid=GetProcessId(launch.hProcess);
+--- a/vncviewer/OptionsDialog.cxx
++++ b/vncviewer/OptionsDialog.cxx
+@@ -69,7 +69,7 @@
+ static std::set<OptionsDialog *> instances;
+ 
+ OptionsDialog::OptionsDialog()
+-  : Fl_Window(580, 420, plcPersistentWindow ? plcText("Postavke HMI-ja", "Z-Passage - HMI settings") : _("Z-Passage HMI options"))
++  : Fl_Window(580, 420, plcPersistentWindow ? plcText("Postavke HMI-ja", "Z-Passage - HMI settings") : _("Z-Passage HMI options"))
+ {
+   int x, y;
+   Fl_Navigation *navigation;
+--- a/vncviewer/PlcAuthDialog.h
++++ b/vncviewer/PlcAuthDialog.h
+@@ -33,7 +33,7 @@
+   const Fl_Color button=high?authColor(GetSysColor(COLOR_BTNFACE)):dark?fl_rgb_color(48,59,64):fl_rgb_color(229,233,235);
+   const Fl_Color buttonText=high?authColor(GetSysColor(COLOR_BTNTEXT)):fg;
+   const Fl_Color accent=high?button:dark?fl_rgb_color(29,104,92):fl_rgb_color(193,231,223);
+-  Fl_Window win(530,user?365:315,"Z-Passage");
++  Fl_Window win(530,user?365:315,"Z-Passage");
+   win.color(bg); win.set_modal();
+   Fl_Box title(24,16,482,32,t(AuthText::Title)); title.align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE); title.labelsize(22); title.labelfont(FL_HELVETICA_BOLD); title.labelcolor(fg);
+   Fl_Box profile(24,52,482,26); profile.copy_label(plcProfileName.getValueStr().c_str()); profile.align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE|FL_ALIGN_CLIP); profile.labelcolor(fg);
+--- a/vncviewer/PlcNativeDialog.h
++++ b/vncviewer/PlcNativeDialog.h
+@@ -16,7 +16,7 @@
+ }
+ inline int nativeMessage(HWND owner,const char* title,const char* body,UINT flags) {
+   std::wstring text=dialogWide(body), caption=dialogWide(title);
+-  if(caption.empty()) caption=L"Z-Passage HMI";
++  if(caption.empty()) caption=L"Z-Passage HMI";
+   if(text.empty()) return 0; // fail closed rather than show a blank trust prompt
+   return MessageBoxW(owner,text.c_str(),caption.c_str(),flags);
+ }
+--- a/vncviewer/ServerDialog.cxx
++++ b/vncviewer/ServerDialog.cxx
+@@ -63,7 +63,7 @@
+ const char* SERVER_HISTORY="tigervnc.history";
+ 
+ ServerDialog::ServerDialog()
+-  : Fl_Window(450, 0, "Z-Passage HMI")
++  : Fl_Window(450, 0, "Z-Passage HMI")
+ {
+   int x, y, x2;
+   Fl_Button *button;
+--- a/vncviewer/UserDialog.cxx
++++ b/vncviewer/UserDialog.cxx
+@@ -126,7 +126,7 @@
+   plc::erasePassword(savedPassword); savedPassword.swap(candidatePassword);
+   savedUsername.swap(candidateUser); clearCandidate();
+   if(!confirmed) {
+-    plc::nativeMessage(nullptr,"Z-Passage HMI",plc::authText(plcLanguage.getValueStr(),plc::AuthText::SaveUnconfirmed),MB_OK|MB_ICONWARNING);
++    plc::nativeMessage(nullptr,"Z-Passage HMI",plc::authText(plcLanguage.getValueStr(),plc::AuthText::SaveUnconfirmed),MB_OK|MB_ICONWARNING);
+   }
+ #endif
+ }
+@@ -363,7 +363,7 @@
+     case rfb::M_ICONWARNING: icon=MB_ICONWARNING; break;
+     default: break;
+     }
+-    std::string caption="Z-Passage HMI";
++    std::string caption="Z-Passage HMI";
+     if(title && *title) caption+=std::string(" - ")+title;
+     int result=plc::nativeMessage(GetActiveWindow(),caption.c_str(),text,buttons|icon);
+     return result==IDYES || result==IDOK;
+--- a/vncviewer/parameters.cxx
++++ b/vncviewer/parameters.cxx
+@@ -122,7 +122,7 @@
+ core::IntParameter plcRetryLimit("PLCRetryLimit", "Maximum retries (0 unlimited)", 0, 0, 20);
+ 
+ core::StringParameter
+-  plcLanguage("PLCLanguage", "Z-Passage interface language", "en");
++  plcLanguage("PLCLanguage", "Z-Passage interface language", "en");
+ 
+ const char* plcText(const char* hr, const char* en) {
+   return plcLanguage.getValueStr() == "hr" ? hr : en;
+--- a/vncviewer/vncviewer.cxx
++++ b/vncviewer/vncviewer.cxx
+@@ -114,7 +114,7 @@
+   // encodings, so we need to make sure we get a fresh string every
+   // time.
+   snprintf(buffer, sizeof(buffer),
+-           _("Z-Passage HMI (engine %s)\n"
++           _("Z-Passage HMI (engine %s)\n"
+              "Built on: %s\n"
+              "Copyright (C) 1999-%d TigerVNC team and many others (see README.rst)\n"
+              "See https://www.tigervnc.org for information on TigerVNC."),
+@@ -127,7 +127,7 @@
+ static void plcAlert(const char* message)
+ {
+ #ifdef WIN32
+-  plc::nativeMessage(nullptr, "Z-Passage HMI", message, MB_OK | MB_ICONERROR);
++  plc::nativeMessage(nullptr, "Z-Passage HMI", message, MB_OK | MB_ICONERROR);
+ #else
+   fl_alert("%s", message);
+ #endif
+@@ -228,7 +228,7 @@
+ 
+ void about_vncviewer()
+ {
+-  fl_message_title("Z-Passage");
++  fl_message_title("Z-Passage");
+   fl_message("%s", about_text());
+ }
+ 
+@@ -531,7 +531,7 @@
+ {
+   // CleanupSignalHandler allows C++ object cleanup to happen because it calls
+   // exit() rather than the default which is to abort.
+-  vlog.info(_("Termination signal %d has been received. Z-Passage HMI will now exit."), sig);
++  vlog.info(_("Termination signal %d has been received. Z-Passage HMI will now exit."), sig);
+   exit(1);
+ }
+ 
+@@ -656,7 +656,7 @@
+   fl_message_hotspot(false);
+ 
+   // Avoid empty titles for popups
+-  fl_message_title_default("Z-Passage");
++  fl_message_title_default("Z-Passage");
+ 
+   // FLTK exposes these so that we can translate them.
+   fl_no     = _("No");
+@@ -1005,8 +1005,8 @@
+   // load a legacy default, open the upstream server dialog, or listen for peers.
+   if (!plcPersistentWindow || listenMode || vncServerName[0] == '\0' ||
+       plcProfileId.getValueStr().empty()) {
+-    MessageBoxW(nullptr, L"Open a saved PLC from Z-Passage.",
+-                L"Z-Passage HMI", MB_OK | MB_ICONINFORMATION);
++    MessageBoxW(nullptr, L"Open a saved PLC from Z-Passage.",
++                L"Z-Passage HMI", MB_OK | MB_ICONINFORMATION);
+     return 1;
+   }
+ #else
+--- a/vncviewer/vncviewer.rc.in
++++ b/vncviewer/vncviewer.rc.in
+@@ -45,8 +45,8 @@
+         BEGIN
+             VALUE "Comments", "Based on TigerVNC 1.16.2 (GPL); see bundled licenses and source.\0"
+             VALUE "CompanyName", "Zele-Tech\0"
+-            VALUE "FileDescription", "Z-Passage HMI\0"
+-            VALUE "ProductName", "Z-Passage\0"
++            VALUE "FileDescription", "Z-Passage HMI\0"
++            VALUE "ProductName", "Z-Passage\0"
+             VALUE "FileVersion", "@RCVERSION@\0"
+             VALUE "InternalName", "Z-Passage-HMI\0"
+             VALUE "LegalCopyright", "Copyright (C) 1999-2026 TigerVNC team and many others (see README.rst)\0"

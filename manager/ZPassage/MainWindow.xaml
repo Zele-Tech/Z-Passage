@@ -1,0 +1,50 @@
+<Window x:Class="ZPassage.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Z-Passage">
+    <Grid x:Name="ChromeRoot">
+        <Grid x:Name="Root" Padding="24" RowSpacing="12">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid x:Name="HeaderGrid" ColumnSpacing="8" SizeChanged="Header_SizeChanged">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Grid x:Name="HeaderText" ColumnSpacing="10" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Image x:Name="HeaderIcon" Width="44" Height="44" Stretch="Uniform" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                    <TextBlock x:Name="Heading" FontSize="28" FontWeight="SemiBold" Text="PLC uređaji" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="Subheading" FontSize="12" Opacity="0.8" Text="Z-Passage" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Grid>
+            <TextBox x:Name="Search" Grid.Column="1" VerticalAlignment="Center" Width="220" Visibility="Collapsed" PlaceholderText="Pretraži PLC-ove" TextChanged="Search_Changed" KeyDown="Search_KeyDown"/>
+            <Button x:Name="SearchButton" Grid.Column="2" VerticalAlignment="Center" Click="Search_Click" KeyDown="Search_KeyDown">
+                <SymbolIcon x:Name="SearchIcon" Symbol="Find"/>
+            </Button>
+            <Button x:Name="AddButton" Grid.Column="3" VerticalAlignment="Center" Click="Add_Click" Width="38" Height="38" Padding="0">
+                <SymbolIcon Symbol="Add"/>
+            </Button>
+        </Grid>
+        <InfoBar x:Name="Notice" Grid.Row="1" IsOpen="False" IsClosable="True" Severity="Informational"/>
+        <Grid Grid.Row="2">
+            <ListView x:Name="Devices" SelectionMode="Single" IsItemClickEnabled="False" DoubleTapped="Devices_DoubleTapped" HorizontalContentAlignment="Stretch">
+                <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="4"/></Style></ListView.ItemContainerStyle>
+            </ListView>
+            <StackPanel x:Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" IsHitTestVisible="False">
+                <SymbolIcon Symbol="Pictures" Width="36" Height="36"/>
+                <TextBlock x:Name="EmptyLabel" Text="Nema spremljenih PLC-ova" HorizontalAlignment="Center" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Grid>
+        <Grid Grid.Row="3" ColumnSpacing="10" FlowDirection="LeftToRight">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left" Spacing="2">
+                <TextBlock x:Name="VersionLabel" HorizontalAlignment="Left" FontSize="12" Opacity="0.8"/>
+                <TextBlock Text="Solutions by Ivan Zelenika" HorizontalAlignment="Left" FontSize="12" Opacity="0.8"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="6">
+                <Button x:Name="UpdateButton" Width="38" Height="38" Padding="0" Visibility="Collapsed" Click="Update_Click" AutomationProperties.Name="Updates"><FontIcon Glyph="&#xE896;" FontSize="18"/></Button>
+                <Button x:Name="SupportButton" Width="38" Height="38" Padding="0" Click="Support_Click" AutomationProperties.Name="Tips"><FontIcon Glyph="&#xEB51;" FontSize="18"/></Button>
+                <Button x:Name="SettingsButton" Width="38" Height="38" Padding="0" Click="Settings_Click" AutomationProperties.Name="Settings"><SymbolIcon Symbol="Setting"/></Button>
+            </StackPanel>
+        </Grid>
+        </Grid>
+    </Grid>
+</Window>

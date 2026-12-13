@@ -1,0 +1,297 @@
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -45,6 +45,7 @@
+ #include "CConn.h"
+ #include "Surface.h"
+ #include "Viewport.h"
++#include "PlcScaling.h"
+ #include "touch.h"
+ #include "fltk/event_dispatch_handler.h"
+ 
+@@ -652,7 +653,7 @@
+ {
+   bool maximized;
+ 
+-  if ((new_w == viewport->w()) && (new_h == viewport->h()))
++  if ((new_w == viewport->nativeWidth()) && (new_h == viewport->nativeHeight()))
+     return;
+ 
+   maximized = false;
+@@ -693,12 +694,16 @@
+   // If we're letting the viewport match the window perfectly, then
+   // keep things that way for the new size, otherwise just keep things
+   // like they are.
+-  if (!fullscreen_active() && !maximized) {
++  if (!fullscreen_active() && !maximized
++#ifdef WIN32
++      && !(plcPersistentWindow && plcFitWindow)
++#endif
++  ) {
+     if ((w() == viewport->w()) && (h() == viewport->h()))
+       size(new_w, new_h);
+   }
+ 
+-  viewport->size(new_w, new_h);
++  viewport->resizeFramebuffer(new_w, new_h);
+ 
+   repositionWidgets();
+ }
+@@ -730,8 +735,9 @@
+     return;
+   }
+ #if defined(WIN32)
+-  SetCursorPos(pos.x + x_root() + viewport->x(),
+-               pos.y + y_root() + viewport->y());
++  const int px=plcPersistentWindow && plcFitWindow ? plc::sourcePixel(pos.x,viewport->nativeWidth(),viewport->w()) : pos.x;
++  const int py=plcPersistentWindow && plcFitWindow ? plc::sourcePixel(pos.y,viewport->nativeHeight(),viewport->h()) : pos.y;
++  SetCursorPos(px + x_root() + viewport->x(), py + y_root() + viewport->y());
+ #elif defined(__APPLE__)
+   CGPoint new_pos;
+   new_pos.x = pos.x + x_root() + viewport->x();
+@@ -1418,7 +1424,11 @@
+       }
+ #endif
+     }
+-    if (viewport && fullscreen_active()) {
++    if (viewport && fullscreen_active()
++#ifdef WIN32
++        && !(plcPersistentWindow && plcFitWindow)
++#endif
++    ) {
+       // calculate width of "edge" regions
+       edge_scroll_size_x = w() / EDGE_SCROLL_SIZE;
+       edge_scroll_size_y = h() / EDGE_SCROLL_SIZE;
+@@ -2037,6 +2047,16 @@
+     return;
+   }
+ 
++#ifdef WIN32
++  if (plcPersistentWindow && plcFitWindow) {
++    const auto rect=plc::fitRect(viewport->nativeWidth(),viewport->nativeHeight(),w(),h());
++    viewport->resize(rect.x,rect.y,rect.w,rect.h);
++    hscroll->hide(); vscroll->hide();
++    Fl::remove_timeout(handleEdgeScroll,this);
++    redraw();
++    return;
++  }
++#endif
+   // Viewport position
+ 
+   new_x = viewport->x();
+--- a/vncviewer/Surface.h
++++ b/vncviewer/Surface.h
+@@ -46,6 +46,10 @@
+   void draw(Surface* dst, int src_x, int src_y, int dst_x, int dst_y,
+             int dst_w, int dst_h);
+ 
++#ifdef WIN32
++  void scaledDraw(Surface* dst, int x, int y, int width, int height);
++#endif
++
+   void blend(int src_x, int src_y, int dst_x, int dst_y,
+              int dst_w, int dst_h, int a=255);
+   void blend(Surface* dst, int src_x, int src_y, int dst_x, int dst_y,
+--- a/vncviewer/Surface_Win32.cxx
++++ b/vncviewer/Surface_Win32.cxx
+@@ -21,6 +21,7 @@
+ #endif
+ 
+ #include <assert.h>
++#include "PlcScaling.h"
+ 
+ #include <FL/Fl_RGB_Image.H>
+ #include <FL/x.H>
+@@ -96,6 +97,18 @@
+   DeleteDC(dstdc);
+ }
+ 
++// Render into the DIB backing the existing offscreen surface, using
++// exactly the same nearest-pixel transform as the input path. No remote
++// framebuffer resize and no second GDI surface allocation are needed.
++void Surface::scaledDraw(Surface* dst, int x, int y, int width, int height)
++{
++  if (!dst || width<=0 || height<=0 || w<=0 || h<=0 || x<0 || y<0 ||
++      width>dst->w-x || height>dst->h-y) return;
++  // Complete any preceding GDI operations on either DIB before CPU access.
++  GdiFlush();
++  plc::scalePixels(data,w,h,dst->data+size_t(y)*dst->w+x,dst->w,width,height);
++}
++
+ void Surface::blend(int /*src_x*/, int /*src_y*/,
+                     int /*dst_x*/, int /*dst_y*/,
+                     int /*dst_w*/, int /*dst_h*/,
+--- a/vncviewer/Viewport.cxx
++++ b/vncviewer/Viewport.cxx
+@@ -57,6 +57,7 @@
+ #include "vncviewer.h"
+ 
+ #include "PlatformPixelBuffer.h"
++#include "PlcScaling.h"
+ 
+ #include <FL/fl_draw.H>
+ #include <FL/fl_ask.H>
+@@ -196,6 +197,13 @@
+   core::Rect r;
+ 
+   r = frameBuffer->getDamage();
++  if (r.is_empty()) return;
++#ifdef WIN32
++  if (plcPersistentWindow && plcFitWindow) {
++    damage(FL_DAMAGE_USER1, x(), y(), w(), h());
++    return;
++  }
++#endif
+   damage(FL_DAMAGE_USER1, r.tl.x + x(), r.tl.y + y(), r.width(), r.height());
+ }
+ 
+@@ -408,6 +416,12 @@
+   if ((W == 0) || (H == 0))
+     return;
+ 
++#ifdef WIN32
++  if (plcPersistentWindow && plcFitWindow && (w()!=nativeWidth() || h()!=nativeHeight())) {
++    frameBuffer->scaledDraw(dst, x(), y(), w(), h());
++    return;
++  }
++#endif
+   frameBuffer->draw(dst, X - x(), Y - y(), X, Y, W, H);
+ }
+ 
+@@ -425,7 +439,10 @@
+ }
+ 
+ 
+-void Viewport::resize(int x, int y, int w, int h)
++int Viewport::nativeWidth() const { return frameBuffer->width(); }
++int Viewport::nativeHeight() const { return frameBuffer->height(); }
++
++void Viewport::resizeFramebuffer(int w, int h)
+ {
+   if ((w != frameBuffer->width()) || (h != frameBuffer->height())) {
+     vlog.debug("Resizing framebuffer from %dx%d to %dx%d",
+@@ -436,7 +453,10 @@
+     cc->setFramebuffer(frameBuffer);
+   }
+ 
+-  Fl_Widget::resize(x, y, w, h);
++#ifdef WIN32
++  if (plcPersistentWindow && plcFitWindow) return;
++#endif
++  Fl_Widget::resize(x(), y(), w, h);
+ }
+ 
+ 
+@@ -491,6 +511,13 @@
+   case FL_DRAG:
+   case FL_MOVE:
+   case FL_MOUSEWHEEL:
++#ifdef WIN32
++    // The letterbox is not an interactive part of the PLC. Never turn
++    // a new click or wheel event outside the scaled image into an edge click.
++    if (plcPersistentWindow && plcFitWindow && (event == FL_PUSH || event == FL_MOUSEWHEEL) &&
++        (Fl::event_x()<x() || Fl::event_y()<y() || Fl::event_x()>=x()+w() || Fl::event_y()>=y()+h()))
++      return 1;
++#endif
+     buttonMask = 0;
+     if (Fl::event_button1())
+       buttonMask |= 1 << 0;
+@@ -677,6 +704,14 @@
+ void Viewport::handlePointerEvent(const core::Point& pos,
+                                   uint16_t buttonMask)
+ {
++#ifdef WIN32
++  if (plcPersistentWindow && plcFitWindow) {
++    if (w()<=0 || h()<=0) return;
++    filterPointerEvent({plc::sourcePixel(pos.x,w(),nativeWidth()),
++                        plc::sourcePixel(pos.y,h(),nativeHeight())}, buttonMask);
++    return;
++  }
++#endif
+   filterPointerEvent(pos, buttonMask);
+ }
+ 
+--- a/vncviewer/Viewport.h
++++ b/vncviewer/Viewport.h
+@@ -67,7 +67,9 @@
+ 
+   void draw() override;
+ 
+-  void resize(int x, int y, int w, int h) override;
++  void resizeFramebuffer(int w, int h);
++  int nativeWidth() const;
++  int nativeHeight() const;
+ 
+   int handle(int event) override;
+ 
+--- a/vncviewer/parameters.cxx
++++ b/vncviewer/parameters.cxx
+@@ -111,6 +111,7 @@
+   plcDiagnosticsPath("PLCDiagnosticsPath", "Local bounded PLC event log", "");
+ 
+ core::StringParameter plcWindowTheme("PLCWindowTheme", "PLC window title bar theme (system/light/dark)", "system");
++core::BoolParameter plcFitWindow("PLCFitWindow", "Scale PLC image locally to fit the window, preserving aspect ratio", true);
+ core::BoolParameter plcStartupFullscreen("PLCStartupFullscreen", "Force fullscreen on the saved monitor at logon", false);
+ core::BoolParameter plcAutoReconnect("PLCAutoReconnect", "Automatically retry failed PLC sessions", true);
+ core::IntParameter plcRetrySeconds("PLCRetrySeconds", "Delay between PLC attempts", 2, 2, 10);
+--- a/vncviewer/parameters.h
++++ b/vncviewer/parameters.h
+@@ -84,7 +84,7 @@
+ extern core::StringParameter plcProfileId;
+ extern core::StringParameter plcDiagnosticsPath;
+ extern core::StringParameter plcLanguage, plcWindowTheme;
+-extern core::BoolParameter plcAutoReconnect, plcStartupFullscreen;
++extern core::BoolParameter plcAutoReconnect, plcStartupFullscreen, plcFitWindow;
+ extern core::IntParameter plcRetrySeconds, plcRetryLimit;
+ const char* plcText(const char* hr, const char* en);
+ 
+--- /dev/null
++++ b/vncviewer/PlcScaling.h
+@@ -0,0 +1,48 @@
++// Z-Passage: local display geometry, independent of RFB framebuffer.
++#ifndef PLC_SCALING_H
++#define PLC_SCALING_H
++#include <algorithm>
++#include <cstdint>
++#include <cstddef>
++#include <vector>
++namespace plc {
++struct FitRect { int x,y,w,h; };
++inline FitRect fitRect(int fw,int fh,int ww,int wh) {
++  if (fw<=0 || fh<=0 || ww<=0 || wh<=0) return {0,0,0,0};
++  int dw,dh;
++  if (int64_t(ww)*fh <= int64_t(wh)*fw) {
++    dw=ww; dh=std::max(1,int(int64_t(ww)*fh/fw));
++  } else {
++    dh=wh; dw=std::max(1,int(int64_t(wh)*fw/fh));
++  }
++  return {(ww-dw)/2,(wh-dh)/2,dw,dh};
++}
++// Nearest source pixel to the centre of the local pixel. Same transform
++// on motion, press, release, wheel. Clamp only an already captured pointer.
++inline int sourcePixel(int pos,int display,int source) {
++  if (display<=0 || source<=0) return 0;
++  pos=std::max(0,std::min(pos,display-1));
++  if (display==source) return pos;
++  return std::min(source-1,int((int64_t(pos)*2+1)*source/(int64_t(display)*2)));
++}
++// Caller validates image bounds. Display pixels and pointer events use the
++// identical sourcePixel function (including at fractional scale factors).
++template<class Pixel>
++inline void scalePixels(const Pixel* input,int sw,int sh,Pixel* output,int stride,int dw,int dh) {
++  if (!input || !output || sw<=0 || sh<=0 || dw<=0 || dh<=0 || stride<dw) return;
++  std::vector<int> columns(dw);
++  for (int col=0;col<dw;++col) columns[col]=sourcePixel(col,dw,sw);
++  int previous=-1;
++  for (int row=0;row<dh;++row) {
++    const int srcY=sourcePixel(row,dh,sh);
++    Pixel* out=output+std::size_t(row)*stride;
++    if (row>0 && srcY==previous) std::copy_n(out-stride,dw,out);
++    else {
++      const Pixel* in=input+std::size_t(srcY)*sw;
++      for (int col=0;col<dw;++col) out[col]=in[columns[col]];
++    }
++    previous=srcY;
++  }
++}
++}
++#endif

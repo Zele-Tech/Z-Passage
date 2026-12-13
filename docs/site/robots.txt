@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://z-passage.zele-tech.com/sitemap.xml

@@ -1,0 +1,7 @@
+Z-Passage — development installation (not yet public-release cleared)
+Original Z-Passage contributions: GPL-2.0-or-later; see LICENSE and COPYRIGHT.md.
+HMI engine derived from TigerVNC 1.16.2, see engine/TigerVNC-LICENCE.txt (in application folder), FORK_CHANGES.md and the source ZIP. Original copyright and per-file licence notices apply.
+The enclosed source ZIP includes the complete integrated engine, upstream archive, ordered patches, Manager source and build scripts.
+PAYLOAD-INVENTORY.json records exact installed payload file hashes and identifies MSYS2 native DLL package versions when confirmed. MSYS2-packages.txt records the full toolchain package list; MSYS2-licenses contains available installed licence texts.
+.NET and Windows App SDK have their own licence and redistribution terms. Review actual published runtime files and notices.
+A payload inventory is not a completed SBOM or GPL corresponding-source delivery for external dependencies. Before public binary distribution, review each actual component (including statically linked libraries), collect matching notices and required corresponding sources or compliant source-delivery arrangements, verify compatibility and verify both actual installers. No additional restrictions on GPL rights are imposed here.

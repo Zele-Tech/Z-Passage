@@ -1,0 +1,356 @@
+diff --git a/vncviewer/CConn.cxx b/vncviewer/CConn.cxx
+index 68cc144..a3fab14 100644
+--- a/vncviewer/CConn.cxx
++++ b/vncviewer/CConn.cxx
+@@ -198,7 +198,8 @@ void CConn::connect(const char* vncServerName, network::Socket* socket)
+           if (should_disconnect()) return;
+           if (status != plc::TcpAttempt::Connected) {
+             plcEvent(plc::Event::TcpFailed);
+-            connection_lost(status == plc::TcpAttempt::Pending ? "TCP connection timed out" : attempt.error().c_str());
++            connection_lost(status == plc::TcpAttempt::Pending ? "TCP connection timed out" : attempt.error().c_str(),
++                            status == plc::TcpAttempt::Pending ? plc::LossReason::TcpTimeout : plc::LossReason::TcpFailed);
+             return;
+           }
+           if (!attempt.enableKeepalive()) plcEvent(plc::Event::KeepaliveUnavailable);
+@@ -214,7 +215,7 @@ void CConn::connect(const char* vncServerName, network::Socket* socket)
+       vlog.error("%s", e.what());
+       if (persistentWindow && (dynamic_cast<const core::socket_error*>(&e) ||
+                                dynamic_cast<const core::getaddrinfo_error*>(&e))) {
+-        connection_lost(e.what());
++        connection_lost(e.what(), plc::LossReason::TcpFailed);
+         return;
+       }
+       abort_connection(_("Failed to connect to \"%s\":\n\n%s"),
+@@ -230,6 +231,7 @@ void CConn::connect(const char* vncServerName, network::Socket* socket)
+ 
+   initialiseProtocol();
+   if (persistentWindow) {
++    persistentWindow->setConnectionStage(2);
+     startup.start(plc::StartupDeadline::Phase::Handshake, plc::StartupDeadline::Clock::now());
+     Fl::add_timeout(0.25, checkStartupTimeout, this);
+ #ifdef _WIN32
+@@ -245,7 +247,7 @@ void CConn::checkLocalLink(void* data)
+   if (should_disconnect() || !cc->sock) return;
+   if (cc->linkLoss.observe(plc::localLinkState(cc->sock->getFd()))) {
+     plcEvent(plc::Event::LocalLinkLost);
+-    connection_lost("Local network interface disconnected");
++    connection_lost("Local network interface disconnected", plc::LossReason::LocalLink);
+     return;
+   }
+   Fl::repeat_timeout(0.5, checkLocalLink, data);
+@@ -258,7 +260,8 @@ void CConn::checkStartupTimeout(void* data)
+   if (cc->startup.expired(plc::StartupDeadline::Clock::now())) {
+     bool handshake = cc->startup.current() == plc::StartupDeadline::Phase::Handshake;
+     plcEvent(handshake ? plc::Event::HandshakeTimeout : plc::Event::FrameTimeout);
+-    connection_lost(handshake ? "RFB handshake timed out" : "First complete HMI frame timed out");
++    connection_lost(handshake ? "RFB handshake timed out" : "First complete HMI frame timed out",
++                    handshake ? plc::LossReason::HandshakeTimeout : plc::LossReason::FrameTimeout);
+     return;
+   }
+   Fl::repeat_timeout(0.25, checkStartupTimeout, data);
+@@ -369,7 +372,7 @@ void CConn::socketEvent(FL_SOCKET fd, void *data)
+   } catch (rdr::end_of_stream& e) {
+     vlog.info("%s", e.what());
+     if (cc->persistentWindow) {
+-      connection_lost(e.what());
++      connection_lost(e.what(), plc::LossReason::PeerClosed);
+     } else if (!cc->desktop) {
+       vlog.error(_("The connection was dropped by the server before "
+                    "the session could be established."));
+@@ -382,7 +385,7 @@ void CConn::socketEvent(FL_SOCKET fd, void *data)
+     if (cc->persistentWindow && cc->allowH264) {
+       plcH264Disabled = true;
+       plcEvent(plc::Event::H264Disabled);
+-      connection_lost("H.264 decoder failed; retrying with compatible encodings");
++      connection_lost("H.264 decoder failed; retrying with compatible encodings", plc::LossReason::Codec);
+     } else {
+       abort_connection_with_unexpected_error(e);
+     }
+@@ -454,6 +457,7 @@ void CConn::initDone()
+     startup.start(plc::StartupDeadline::Phase::FirstFrame, plc::StartupDeadline::Clock::now());
+     desktop = persistentWindow;
+     desktop->attachConnection(server.width(), server.height(), this);
++    desktop->setConnectionStage(3);
+   } else {
+     desktop = new DesktopWindow(server.width(), server.height(), this);
+   }
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+index 96cc05e..49cc945 100644
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -329,7 +329,10 @@ DesktopWindow::DesktopWindow(int w, int h, CConn* cc_,
+     }, this);
+     retryNowButton = new PlcReconnectButton(true);
+     retryNowButton->hide();
+-    retryNowButton->callback([](Fl_Widget*, void*) { plc_retry_now(); });
++    retryNowButton->callback([](Fl_Widget*, void* data) {
++      auto* self=static_cast<DesktopWindow*>(data);
++      if (self->retryView==1) disconnect(); else plc_retry_now();
++    }, this);
+     for (auto* button : {retryButton, retryNowButton}) {
+       button->box(FL_FLAT_BOX);
+       button->color(fl_rgb_color(48,59,64));
+@@ -566,6 +569,18 @@ void DesktopWindow::setConnectionStatus(const char* status)
+   redraw();
+ }
+ 
++void DesktopWindow::setConnectionStage(int stage)
++{
++  connectionStage=stage;
++  redraw();
++}
++
++void DesktopWindow::setLossReason(plc::LossReason reason)
++{
++  lossReason=reason;
++  redraw();
++}
++
+ void DesktopWindow::setRetryControl(bool available, bool paused)
+ {
+   if (!retryButton) return;
+@@ -590,9 +605,10 @@ void DesktopWindow::setRetryDisplay(int state, int attempt, int maximum, int sec
+   connectionStatus=plc::retryText(lang, RT::Connecting); // blocks stale HMI input/rendering
+   if (layout) {
+     retryButton->copy_label(plc::retryText(lang, state==3 ? RT::Resume : RT::Pause));
+-    retryNowButton->copy_label(plc::retryText(lang, state==4 && automatic ? RT::Restart : RT::Now));
++    retryNowButton->copy_label(state==1 ? plc::connectionText(lang,plc::ConnectionText::Cancel) :
++                              plc::retryText(lang, state==4 && automatic ? RT::Restart : RT::Now));
+     if (automatic && state!=4) retryButton->show(); else retryButton->hide();
+-    if (state>=2) retryNowButton->show(); else retryNowButton->hide();
++    if (state>=1) retryNowButton->show(); else retryNowButton->hide();
+     repositionWidgets();
+   }
+   if (changed) redraw();
+@@ -603,6 +619,7 @@ void DesktopWindow::frameReady()
+   plc_retry_succeeded();
+   setRetryControl(false, false);
+   connectionStatus.clear();
++  lossReason=plc::LossReason::None;
+ #ifdef WIN32
+   releaseReconnectBuffer();
+ #endif
+@@ -1029,7 +1046,19 @@ void DesktopWindow::handlePlcMenu(void* data) {
+     break;
+   case PlcInfo:
+     if (self->cc && self->cc->readyForInput()) {
+-      const std::string info=self->cc->connectionInfo();
++      const auto lang=plcLanguage.getValueStr();
++      using CT=plc::ConnectionText;
++      auto label=[&](CT key){ return plc::connectionText(lang,key); };
++      std::string info=plcProfileName.getValueStr()+"\n\n"+self->cc->connectionInfo();
++      info += "\n" + std::string(plcFitWindow ? label(CT::Fit) : "1:1 (100%)") + "\n";
++      info += std::string(label(autoSelect ? CT::Auto : CT::Manual)) + "\n";
++      info += std::string(label(viewOnly ? CT::ViewOnly : CT::Control)) + "\n";
++      info += std::string(label(CT::Updates)) + ": " + std::to_string(self->cc->getUpdateCount()) + "\n";
++      info += std::string(label(CT::Retry)) + ": ";
++      if (plcAutoReconnect) {
++        info += std::to_string(int(plcRetrySeconds)) + " s / " +
++          (int(plcRetryLimit) ? std::to_string(int(plcRetryLimit)) : "∞");
++      } else info += plc::retryText(lang,plc::RetryText::Disabled);
+       const int n=MultiByteToWideChar(CP_UTF8,0,info.c_str(),-1,nullptr,0);
+       if (n>0) {
+         std::wstring wide(n,L'\0');
+@@ -1102,7 +1131,8 @@ void DesktopWindow::drawDisconnected()
+     const int cy=h()/2, scale=std::max(1,std::min(100,(h()-80)/3));
+     const int diameter=std::max(12,std::min(scale,std::max(12,w()/4)));
+     const bool waiting=retryView==2 || retryView==3;
+-    const int titleY=std::max(2,cy-(waiting ? diameter+78 : 112));
++    const bool hasReason=retryView>=2 && lossReason!=plc::LossReason::None;
++    const int titleY=std::max(2,cy-(waiting ? diameter+78+(hasReason && h()>=320 ? 28 : 0) : 112));
+     const int countY=std::max(22,titleY+44);
+     auto line=[&](const std::string& s,int y,int height,int size,Fl_Color color,bool bold=false) {
+       fl_color(color); fl_font(bold ? FL_HELVETICA_BOLD : FL_HELVETICA,size);
+@@ -1123,11 +1153,25 @@ void DesktopWindow::drawDisconnected()
+       fl_line_style(0);
+     }
+     line(text(retryView==4 ? RT::Stopped : retryView==3 ? RT::Paused : retryView==2 ? RT::Lost : RT::Connecting),titleY,44,w()<400?18:26,FL_WHITE,true);
+-    if (retryAttempt>0 || retryView==4) {
++    if (retryView==1) {
++      std::string target=plcProfileName.getValueStr();
++      if(!target.empty()) target += "  ·  ";
++      target += plcTargetName;
++      line(target,countY,28,14,muted);
++      line(plc::connectionText(lang,plc::stageText(connectionStage)),cy-32,32,15,FL_WHITE);
++      const int width=std::min(240,std::max(12,w()-32)), gap=4;
++      const int seg=std::max(1,(width-2*gap)/3), start=(w()-(3*seg+2*gap))/2;
++      for(int n=1;n<=3;++n) {
++        fl_color(n<=connectionStage ? fl_rgb_color(77,169,150) : fl_rgb_color(57,70,75));
++        fl_rectf(start+(n-1)*(seg+gap),cy+8,seg,6);
++      }
++    } else if (retryAttempt>0 || retryView==4) {
+       std::string counter=text(retryView==4 ? RT::Used : RT::Attempt);
+       counter += " " + std::to_string(retryAttempt) + " / " + (retryMaximum ? std::to_string(retryMaximum) : "∞");
+       line(counter,countY,28,15,muted);
+     }
++    if (hasReason && h()>=320)
++      line(plc::lossText(lang,lossReason),countY+26,32,13,muted);
+     if (waiting) {
+       const int x=(w()-diameter)/2, y=cy-diameter/2-4;
+       // Subpixel coverage keeps the 10% ring width and removes GDI pie jaggies.
+@@ -1139,7 +1183,7 @@ void DesktopWindow::drawDisconnected()
+       line(text(RT::Seconds),y+diameter*2/3,diameter/4,13,muted);
+       line(text(RT::Next),cy+diameter/2+4,30,14,muted);
+     } else if (retryView==4) {
+-      line(text(retryAutomatic ? RT::Unavailable : RT::Disabled),cy-20,40,15,muted);
++      line(text(retryAutomatic ? RT::Unavailable : RT::Disabled),hasReason && h()>=320 ? cy-6 : cy-20,36,15,muted);
+     }
+     if (retryButton->visible()) draw_child(*retryButton);
+     if (retryNowButton->visible()) draw_child(*retryNowButton);
+diff --git a/vncviewer/DesktopWindow.h b/vncviewer/DesktopWindow.h
+index 4d32e20..538af47 100644
+--- a/vncviewer/DesktopWindow.h
++++ b/vncviewer/DesktopWindow.h
+@@ -23,6 +23,7 @@
+ #include <list>
+ #include <map>
+ #include <string>
++#include "PlcConnectionText.h"
+ 
+ #include <sys/time.h>
+ 
+@@ -49,6 +50,8 @@ public:
+   void detachConnection();
+   void frameReady();
+   void setConnectionStatus(const char* status);
++  void setConnectionStage(int stage);
++  void setLossReason(plc::LossReason reason);
+   void setRetryControl(bool available, bool paused);
+   void setRetryDisplay(int state, int attempt, int maximum, int seconds, double fraction, bool automatic);
+ 
+@@ -154,6 +157,8 @@ private:
+   Fl_Button* retryButton = nullptr;
+   Fl_Button* retryNowButton = nullptr;
+   int retryView = 0, retryAttempt = 0, retryMaximum = 0, retrySecondsLeft = 0;
++  int connectionStage = 1;
++  plc::LossReason lossReason = plc::LossReason::None;
+   double retryFraction = 0;
+   bool retryAutomatic = true;
+ #ifdef WIN32
+diff --git a/vncviewer/PlcConnectionText.h b/vncviewer/PlcConnectionText.h
+new file mode 100644
+index 0000000..6ee11ce
+--- /dev/null
++++ b/vncviewer/PlcConnectionText.h
+@@ -0,0 +1,41 @@
++// GPL-2.0-or-later. PLC connection presentation, independent of retry scheduling.
++#pragma once
++#include <string>
++namespace plc {
++enum class LossReason { None, Transport, LocalLink, TcpTimeout, TcpFailed, HandshakeTimeout, FrameTimeout, PeerClosed, Codec, Paused };
++enum class ConnectionText { Transport, LocalLink, TcpTimeout, TcpFailed, HandshakeTimeout, FrameTimeout, PeerClosed, Codec, Paused, Tcp, Handshake, Frame, Cancel, Fit, Auto, Manual, ViewOnly, Control, Retry, Updates };
++inline const char* connectionText(const std::string& lang, ConnectionText key) {
++  static const char* codes[]={"hr","en","de","fr","es","pt","pl","sl","it","cs","tr","ru","nl","hu"};
++  static const char* const labels[][14]={
++    {"Prekinut mrežni prijenos", "Network transport lost", "Netzwerkverbindung verloren", "Transport réseau interrompu", "Transporte de red interrumpido", "Transporte de rede interrompido", "Utracono transport sieciowy", "Omrežna povezava prekinjena", "Trasporto di rete interrotto", "Síťové spojení přerušeno", "Ağ aktarımı kesildi", "Сетевое соединение прервано", "Netwerktransport verbroken", "Hálózati kapcsolat megszakadt"}, // Transport
++    {"Lokalno mrežno sučelje je nedostupno", "Local network interface unavailable", "Lokale Netzwerkschnittstelle nicht verfügbar", "Interface réseau locale indisponible", "Interfaz de red local no disponible", "Interface de rede local indisponível", "Lokalny interfejs sieciowy niedostępny", "Lokalni omrežni vmesnik ni na voljo", "Interfaccia di rete locale non disponibile", "Místní síťové rozhraní nedostupné", "Yerel ağ arayüzü kullanılamıyor", "Локальный сетевой интерфейс недоступен", "Lokale netwerkinterface niet beschikbaar", "Helyi hálózati interfész nem érhető el"}, // LocalLink
++    {"Isteklo vrijeme TCP povezivanja", "TCP connection timed out", "TCP-Verbindungszeit abgelaufen", "Délai de connexion TCP dépassé", "Tiempo de conexión TCP agotado", "Tempo de ligação TCP esgotado", "Przekroczono czas połączenia TCP", "Čas povezave TCP je potekel", "Tempo di connessione TCP scaduto", "Vypršel čas připojení TCP", "TCP bağlantısı zaman aşımına uğradı", "Истекло время подключения TCP", "TCP-verbinding verlopen", "TCP-kapcsolat időtúllépése"}, // TcpTimeout
++    {"TCP veza nije uspostavljena", "TCP connection failed", "TCP-Verbindung fehlgeschlagen", "Échec de connexion TCP", "Error de conexión TCP", "Falha na ligação TCP", "Nie udało się połączyć przez TCP", "Povezava TCP ni uspela", "Connessione TCP non riuscita", "Připojení TCP selhalo", "TCP bağlantısı başarısız", "Не удалось установить TCP-соединение", "TCP-verbinding mislukt", "Sikertelen TCP-kapcsolat"}, // TcpFailed
++    {"Isteklo vrijeme RFB rukovanja", "RFB handshake timed out", "RFB-Handshake abgelaufen", "Délai de négociation RFB dépassé", "Tiempo de negociación RFB agotado", "Tempo de negociação RFB esgotado", "Przekroczono czas uzgadniania RFB", "Čas rokovanja RFB je potekel", "Tempo di negoziazione RFB scaduto", "Vypršel čas vyjednávání RFB", "RFB el sıkışması zaman aşımına uğradı", "Истекло время согласования RFB", "RFB-handshake verlopen", "RFB-kézfogás időtúllépése"}, // HandshakeTimeout
++    {"Prva potpuna HMI slika nije stigla na vrijeme", "First complete HMI frame timed out", "Erstes vollständiges HMI-Bild ausgeblieben", "Première image HMI complète non reçue à temps", "No llegó la primera imagen HMI completa a tiempo", "Primeira imagem HMI completa não chegou a tempo", "Nie odebrano pełnej pierwszej klatki HMI", "Prva popolna slika HMI ni prispela pravočasno", "Prima immagine HMI completa non ricevuta in tempo", "První úplný snímek HMI nedorazil včas", "İlk tam HMI karesi zamanında gelmedi", "Первый полный кадр HMI не получен вовремя", "Eerste volledige HMI-beeld niet op tijd ontvangen", "Az első teljes HMI-kép nem érkezett meg időben"}, // FrameTimeout
++    {"Udaljena strana zatvorila je prijenos", "Remote peer closed the stream", "Gegenstelle hat den Datenstrom geschlossen", "Le pair distant a fermé le flux", "El extremo remoto cerró el flujo", "O extremo remoto fechou o fluxo", "Zdalna strona zamknęła strumień", "Oddaljena stran je zaprla tok", "La parte remota ha chiuso il flusso", "Vzdálená strana uzavřela proud", "Uzak uç akışı kapattı", "Удалённая сторона закрыла поток", "Externe partij sloot de gegevensstroom", "A távoli fél lezárta az adatfolyamot"}, // PeerClosed
++    {"H.264 dekodiranje nije uspjelo; koristi se kompatibilno kodiranje", "H.264 decoding failed; using compatible encodings", "H.264-Dekodierung fehlgeschlagen; kompatible Kodierung", "Décodage H.264 échoué ; encodage compatible", "Falló la decodificación H.264; codificación compatible", "Falha na descodificação H.264; codificação compatível", "Błąd dekodowania H.264; zgodne kodowanie", "Napaka dekodiranja H.264; združljivo kodiranje", "Decodifica H.264 fallita; codifica compatibile", "Dekódování H.264 selhalo; kompatibilní kódování", "H.264 çözme başarısız; uyumlu kodlama", "Ошибка декодирования H.264; совместимое кодирование", "H.264-decodering mislukt; compatibele codering", "H.264 dekódolási hiba; kompatibilis kódolás"}, // Codec
++    {"Pauzirano na zahtjev korisnika", "Paused by user", "Vom Benutzer pausiert", "Mis en pause par utilisateur", "Pausado por el usuario", "Pausado pelo utilizador", "Wstrzymane przez użytkownika", "Uporabnik je začasno ustavil", "In pausa per scelta utente", "Pozastaveno uživatelem", "Kullanıcı tarafından duraklatıldı", "Приостановлено пользователем", "Gepauzeerd door gebruiker", "Felhasználó szüneteltette"}, // Paused
++    {"Uspostavljanje TCP veze", "Establishing TCP connection", "TCP-Verbindung aufbauen", "Établissement de la connexion TCP", "Estableciendo conexión TCP", "A estabelecer ligação TCP", "Nawiązywanie połączenia TCP", "Vzpostavljanje povezave TCP", "Connessione TCP in corso", "Navazování TCP spojení", "TCP bağlantısı kuruluyor", "Установка TCP-соединения", "TCP-verbinding opzetten", "TCP-kapcsolat létrehozása"}, // Tcp
++    {"RFB pregovaranje i provjera pristupa", "RFB negotiation and authentication", "RFB-Aushandlung und Anmeldung", "Négociation RFB et authentification", "Negociación RFB y autenticación", "Negociação RFB e autenticação", "Uzgadnianie RFB i uwierzytelnianie", "Dogovarjanje RFB in overjanje", "Negoziazione RFB e autenticazione", "Vyjednávání RFB a ověření", "RFB görüşmesi ve kimlik doğrulama", "Согласование RFB и аутентификация", "RFB-onderhandeling en authenticatie", "RFB-egyeztetés és hitelesítés"}, // Handshake
++    {"Čekanje prve potpune HMI slike", "Waiting for first complete HMI frame", "Warten auf erstes vollständiges HMI-Bild", "Attente de la première image HMI complète", "Esperando primera imagen HMI completa", "A aguardar primeira imagem HMI completa", "Oczekiwanie na pierwszą pełną klatkę HMI", "Čakanje na prvo popolno sliko HMI", "Attesa della prima immagine HMI completa", "Čekání na první úplný snímek HMI", "İlk tam HMI karesi bekleniyor", "Ожидание первого полного кадра HMI", "Wachten op eerste volledige HMI-beeld", "Várakozás az első teljes HMI-képre"}, // Frame
++    {"Odustani", "Cancel", "Abbrechen", "Annuler", "Cancelar", "Cancelar", "Anuluj", "Prekliči", "Annulla", "Zrušit", "İptal", "Отмена", "Annuleren", "Mégse"}, // Cancel
++    {"Prilagodi prozoru", "Fit to window", "Ans Fenster anpassen", "Adapter à la fenêtre", "Ajustar a ventana", "Ajustar à janela", "Dopasuj do okna", "Prilagodi oknu", "Adatta alla finestra", "Přizpůsobit oknu", "Pencereye sığdır", "По размеру окна", "Aan venster aanpassen", "Ablakhoz igazítás"}, // Fit
++    {"Automatsko kodiranje", "Automatic encoding", "Automatische Kodierung", "Encodage automatique", "Codificación automática", "Codificação automática", "Kodowanie automatyczne", "Samodejno kodiranje", "Codifica automatica", "Automatické kódování", "Otomatik kodlama", "Автоматическое кодирование", "Automatische codering", "Automatikus kódolás"}, // Auto
++    {"Ručno kodiranje", "Manual encoding", "Manuelle Kodierung", "Encodage manuel", "Codificación manual", "Codificação manual", "Kodowanie ręczne", "Ročno kodiranje", "Codifica manuale", "Ruční kódování", "Elle kodlama", "Ручное кодирование", "Handmatige codering", "Kézi kódolás"}, // Manual
++    {"Samo pregled", "View only", "Nur Ansicht", "Lecture seule", "Solo vista", "Só visualização", "Tylko podgląd", "Samo ogled", "Sola visualizzazione", "Pouze zobrazení", "Yalnızca görüntüleme", "Только просмотр", "Alleen bekijken", "Csak megtekintés"}, // ViewOnly
++    {"Upravljanje omogućeno", "Control enabled", "Steuerung erlaubt", "Contrôle activé", "Control habilitado", "Controlo ativo", "Sterowanie włączone", "Upravljanje omogočeno", "Controllo abilitato", "Ovládání povoleno", "Kontrol etkin", "Управление разрешено", "Bediening toegestaan", "Vezérlés engedélyezve"}, // Control
++    {"Automatsko ponovno povezivanje", "Automatic reconnection", "Automatische Wiederverbindung", "Reconnexion automatique", "Reconexión automática", "Reconexão automática", "Automatyczne ponowne łączenie", "Samodejno ponovno povezovanje", "Riconnessione automatica", "Automatické opětovné připojení", "Otomatik yeniden bağlanma", "Автопереподключение", "Automatisch opnieuw verbinden", "Automatikus újracsatlakozás"}, // Retry
++    {"Primljena ažuriranja slike", "Received framebuffer updates", "Empfangene Bildaktualisierungen", "Mises à jour image reçues", "Actualizaciones de imagen recibidas", "Atualizações de imagem recebidas", "Odebrane aktualizacje obrazu", "Prejete posodobitve slike", "Aggiornamenti immagine ricevuti", "Přijaté aktualizace obrazu", "Alınan görüntü güncellemeleri", "Получено обновлений изображения", "Ontvangen beeldupdates", "Fogadott képfrissítések"}, // Updates
++  };
++  unsigned i=1; for(unsigned n=0;n<14;++n) if(lang==codes[n]) {i=n; break;}
++  return labels[static_cast<unsigned>(key)][i];
++}
++inline const char* lossText(const std::string& lang, LossReason reason) {
++  if(reason==LossReason::None) return "";
++  return connectionText(lang,static_cast<ConnectionText>(static_cast<unsigned>(reason)-1));
++}
++inline ConnectionText stageText(int stage) {
++  return stage==2 ? ConnectionText::Handshake : stage==3 ? ConnectionText::Frame : ConnectionText::Tcp;
++}
++}
+diff --git a/vncviewer/vncviewer.cxx b/vncviewer/vncviewer.cxx
+index c9b6f60..07e1641 100644
+--- a/vncviewer/vncviewer.cxx
++++ b/vncviewer/vncviewer.cxx
+@@ -99,6 +99,7 @@ static char *exitError = nullptr;
+ static bool fatalError = false;
+ static bool plcLoop = false;
+ static bool transportLost = false;
++static plc::LossReason lastLoss = plc::LossReason::None;
+ static bool userClosed = false;
+ static plc::RetryGate retryGate;
+ 
+@@ -166,7 +167,7 @@ void abort_connection(const char *error, ...)
+ void abort_connection_with_unexpected_error(const std::exception &e) {
+   if (plcLoop && (dynamic_cast<const core::socket_error*>(&e) ||
+                   dynamic_cast<const rdr::end_of_stream*>(&e))) {
+-    connection_lost(e.what());
++    connection_lost(e.what(), dynamic_cast<const rdr::end_of_stream*>(&e) ? plc::LossReason::PeerClosed : plc::LossReason::Transport);
+     return;
+   }
+   abort_connection(_("An unexpected error occurred when communicating "
+@@ -179,8 +180,9 @@ void disconnect()
+   exitMainloop = true;
+ }
+ 
+-void connection_lost(const char* reason)
++void connection_lost(const char* reason, plc::LossReason kind)
+ {
++  if (!exitError) lastLoss = kind;
+   transportLost = true;
+   abort_connection("%s", reason);
+ }
+@@ -193,7 +195,7 @@ bool toggle_plc_retry()
+   // Cancel only an in-progress startup. The window owns the control;
+   // once a valid frame arrives the button is hidden and cannot stop live input.
+   if (paused && !exitMainloop)
+-    connection_lost("Retry paused by user");
++    connection_lost("Retry paused by user", plc::LossReason::Paused);
+   return paused;
+ }
+ 
+@@ -351,6 +353,8 @@ static void plc_mainloop(const char* vncserver)
+   while (!userClosed && !fatalError) {
+     exitMainloop = false;
+     transportLost = false;
++    lastLoss = plc::LossReason::None;
++    window->setConnectionStage(1);
+     plc::appendEvent(plcDiagnosticsPath.getValueStr(), plc::Event::Attempt);
+     retryGate.begin();
+     window->setRetryDisplay(1, retryGate.attempts(), retryGate.limit(), 0, 0, retryGate.automatic());
+@@ -387,6 +391,7 @@ static void plc_mainloop(const char* vncserver)
+       while (!userClosed && !fatalError && Fl::wait() >= 0.0) {}
+       break;
+     }
++    window->setLossReason(lastLoss);
+     free(exitError);
+     exitError = nullptr;
+     if (!retryGate.isPaused()) plc::appendEvent(plcDiagnosticsPath.getValueStr(), plc::Event::TransportLost);
+diff --git a/vncviewer/vncviewer.h b/vncviewer/vncviewer.h
+index 84b129b..adba9ef 100644
+--- a/vncviewer/vncviewer.h
++++ b/vncviewer/vncviewer.h
+@@ -19,6 +19,8 @@
+ #ifndef __VNCVIEWER_H__
+ #define __VNCVIEWER_H__
+ 
++#include "PlcConnectionText.h"
++
+ #define VNCSERVERNAMELEN 256
+ 
+ void abort_vncviewer(const char *error, ...)
+@@ -28,7 +30,7 @@ void abort_connection(const char *error, ...)
+ void abort_connection_with_unexpected_error(const std::exception &);
+ 
+ void disconnect();
+-void connection_lost(const char* reason);
++void connection_lost(const char* reason, plc::LossReason kind = plc::LossReason::Transport);
+ bool should_disconnect();
+ bool toggle_plc_retry();
+ void plc_retry_now();

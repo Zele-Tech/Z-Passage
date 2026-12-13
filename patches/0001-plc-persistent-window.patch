@@ -1,0 +1,832 @@
+--- a/vncviewer/CConn.cxx
++++ b/vncviewer/CConn.cxx
+@@ -28,6 +28,7 @@
+ #endif
+ 
+ #include <core/LogWriter.h>
++#include <core/Exception.h>
+ #include <core/Timer.h>
+ #include <core/string.h>
+ #include <core/time.h>
+@@ -77,8 +78,9 @@
+ // Time new bandwidth estimates are weighted against (in ms)
+ static const unsigned bpsEstimateWindow = 1000;
+ 
+-CConn::CConn()
++CConn::CConn(DesktopWindow* window)
+   : serverPort(0), sock(nullptr), desktop(nullptr),
++    persistentWindow(window), firstCompleteFrame(false),
+     updateCount(0), pixelCount(0),
+     lastServerEncoding((unsigned int)-1), bpsEstimate(20000000)
+ {
+@@ -99,6 +101,11 @@
+ 
+ CConn::~CConn()
+ {
++  // Destroy the viewport before CConnection destroys its framebuffer.
++  if (desktop && persistentWindow) {
++    desktop->detachConnection();
++    desktop = nullptr;
++  }
+   close();
+ 
+   OptionsDialog::removeCallback(handleOptions);
+@@ -167,6 +174,11 @@
+       }
+     } catch (std::exception& e) {
+       vlog.error("%s", e.what());
++      if (persistentWindow && (dynamic_cast<const core::socket_error*>(&e) ||
++                               dynamic_cast<const core::getaddrinfo_error*>(&e))) {
++        connection_lost(e.what());
++        return;
++      }
+       abort_connection(_("Failed to connect to \"%s\":\n\n%s"),
+                        vncServerName, e.what());
+       return;
+@@ -227,6 +239,11 @@
+   return infoText;
+ }
+ 
++bool CConn::readyForInput() const
++{
++  return !persistentWindow || (firstCompleteFrame && !should_disconnect());
++}
++
+ unsigned CConn::getUpdateCount()
+ {
+   return updateCount;
+@@ -280,7 +297,9 @@
+     cc->getOutStream()->cork(false);
+   } catch (rdr::end_of_stream& e) {
+     vlog.info("%s", e.what());
+-    if (!cc->desktop) {
++    if (cc->persistentWindow) {
++      connection_lost(e.what());
++    } else if (!cc->desktop) {
+       vlog.error(_("The connection was dropped by the server before "
+                    "the session could be established."));
+       abort_connection(_("The connection was dropped by the server "
+@@ -290,7 +309,10 @@
+     }
+   } catch (rfb::auth_cancelled& e) {
+     vlog.info("%s", e.what());
+-    disconnect();
++    if (cc->persistentWindow)
++      abort_connection("%s", e.what());
++    else
++      disconnect();
+   } catch (rfb::auth_error& e) {
+     cc->resetPassword();
+     vlog.error(_("Authentication failed: %s"), e.what());
+@@ -338,7 +360,12 @@
+   if (server.beforeVersion(3, 8) && autoSelect)
+     fullColour.setParam(true);
+ 
+-  desktop = new DesktopWindow(server.width(), server.height(), this);
++  if (persistentWindow) {
++    desktop = persistentWindow;
++    desktop->attachConnection(server.width(), server.height(), this);
++  } else {
++    desktop = new DesktopWindow(server.width(), server.height(), this);
++  }
+   fullColourPF = desktop->getPreferredPF();
+ 
+   // Force a switch to the format and encoding we'd like
+@@ -410,6 +437,13 @@
+                  (bps * weight)) / 1000000;
+ 
+   Fl::remove_timeout(handleUpdateTimeout, this);
++  if (!firstCompleteFrame && persistentWindow && server.width() > 0 && server.height() > 0 &&
++      core::Region(core::Rect(0, 0, server.width(), server.height()))
++        .subtract(initialCoverage).is_empty()) {
++    firstCompleteFrame = true;
++    if (persistentWindow)
++      desktop->frameReady();
++  }
+   desktop->updateWindow();
+ 
+   // Compute new settings based on updated bandwidth values
+@@ -436,8 +470,11 @@
+ 
+   ret = CConnection::dataRect(r, encoding);
+ 
+-  if (ret)
++  if (ret) {
+     pixelCount += r.area();
++    if (persistentWindow && !firstCompleteFrame && encoding != rfb::encodingCopyRect)
++      initialCoverage.assign_union(core::Region(r));
++  }
+ 
+   return ret;
+ }
+@@ -452,7 +489,8 @@
+ 
+ void CConn::setCursorPos(const core::Point& pos)
+ {
+-  desktop->setCursorPos(pos);
++  if (readyForInput())
++    desktop->setCursorPos(pos);
+ }
+ 
+ void CConn::setLEDState(unsigned int state)
+@@ -482,6 +520,8 @@
+ 
+ void CConn::resizeFramebuffer()
+ {
++  if (!firstCompleteFrame)
++    initialCoverage.clear();
+   desktop->resizeFramebuffer(server.width(), server.height());
+ }
+ 
+--- a/vncviewer/CConn.h
++++ b/vncviewer/CConn.h
+@@ -23,6 +23,7 @@
+ #include <FL/Fl.H>
+ 
+ #include <rfb/CConnection.h>
++#include <core/Region.h>
+ 
+ #include "UserDialog.h"
+ 
+@@ -33,13 +34,14 @@
+ class CConn : public rfb::CConnection
+ {
+ public:
+-  CConn();
++  explicit CConn(DesktopWindow* persistentWindow = nullptr);
+   ~CConn();
+ 
+   void connect(const char* vncServerName, network::Socket* sock=nullptr);
+ 
+   std::string connectionInfo();
+ 
++  bool readyForInput() const;
+   unsigned getUpdateCount();
+   unsigned getPixelCount();
+   unsigned getPosition();
+@@ -102,6 +104,9 @@
+   network::Socket* sock;
+ 
+   DesktopWindow *desktop;
++  DesktopWindow *persistentWindow;
++  bool firstCompleteFrame;
++  core::Region initialCoverage;
+ 
+   unsigned updateCount;
+   unsigned pixelCount;
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -85,8 +85,39 @@
+ // issue for Fl::event_dispatch.
+ static std::set<DesktopWindow *> instances;
+ 
++#ifdef WIN32
++// Monitor device interface ID is more stable than its current screen index.
++static std::wstring plcMonitorId(HMONITOR monitor)
++{
++  MONITORINFOEXW info = {};
++  info.cbSize = sizeof(info);
++  if (!monitor || !GetMonitorInfoW(monitor, reinterpret_cast<MONITORINFO*>(&info)))
++    return L"";
++  DISPLAY_DEVICEW device = {};
++  device.cb = sizeof(device);
++  if (EnumDisplayDevicesW(info.szDevice, 0, &device, EDD_GET_DEVICE_INTERFACE_NAME) && device.DeviceID[0])
++    return device.DeviceID;
++  return info.szDevice;
++}
++
++struct PLCMonitorSearch {
++  const std::wstring* id;
++  bool found;
++};
++static BOOL CALLBACK plcFindMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM data)
++{
++  PLCMonitorSearch* search = reinterpret_cast<PLCMonitorSearch*>(data);
++  if (plcMonitorId(monitor) == *search->id) {
++    search->found = true;
++    return FALSE;
++  }
++  return TRUE;
++}
++#endif
++
+ DesktopWindow::DesktopWindow(int w, int h, CConn* cc_)
+-  : Fl_Window(w, h), cc(cc_), offscreen(nullptr),
++  : Fl_Window(w, h), cc(cc_), viewportGroup(nullptr),
++    connectionStatus("Connecting to PLC..."), viewport(nullptr), offscreen(nullptr),
+     firstUpdate(true),
+     delayedFullscreen(false), sentDesktopSize(false),
+     pendingRemoteResize(false), lastResize({0, 0}),
+@@ -98,10 +129,12 @@
+ 
+   // Dummy group to prevent FLTK from moving our widgets around
+   group = new Fl_Group(0, 0, w, h);
++  viewportGroup = group;
+   group->resizable(nullptr);
+   resizable(group);
+ 
+-  viewport = new Viewport(w, h, cc);
++  if (cc)
++    viewport = new Viewport(w, h, cc);
+ 
+   // Position will be adjusted later
+   hscroll = new Fl_Scrollbar(0, 0, 0, 0);
+@@ -228,7 +261,7 @@
+   repositionWidgets();
+ 
+   // Throughput graph for debugging
+-  if (vlog.getLevel() >= core::LogWriter::LEVEL_DEBUG) {
++  if (cc && !plcPersistentWindow && vlog.getLevel() >= core::LogWriter::LEVEL_DEBUG) {
+     memset(&stats, 0, sizeof(stats));
+     Fl::add_timeout(0, handleStatsTimeout, this);
+   }
+@@ -292,6 +325,55 @@
+ }
+ 
+ 
++void DesktopWindow::attachConnection(int width, int height, CConn* connection)
++{
++  assert(!cc && !viewport);
++  cc = connection;
++  firstUpdate = true;
++  pendingRemoteResize = false;
++  sentDesktopSize = false;
++  Fl_Group* previous = Fl_Group::current();
++  viewportGroup->begin();
++  viewport = new Viewport(width, height, cc);
++  Fl_Group::current(previous);
++  setConnectionStatus("Waiting for HMI...");
++  updateCaption();
++  repositionWidgets();
++}
++
++void DesktopWindow::detachConnection()
++{
++  // Stop local callbacks and destroy input state, including emulation timers.
++  Fl::remove_timeout(handleResizeTimeout, this);
++  Fl::remove_timeout(handleEdgeScroll, this);
++  Fl::remove_idle(checkFocus, this);
++  ungrabKeyboard();
++  regrabOnFocus = false;
++  if (viewport) {
++    viewport->deactivate();
++    viewport->hide();
++    viewport->removeSessionMenu();
++    delete viewport;
++    viewport = nullptr;
++  }
++  cc = nullptr;
++  cursor(FL_CURSOR_DEFAULT);
++  setConnectionStatus("Connection lost. Reconnecting...");
++  repositionWidgets();
++}
++
++void DesktopWindow::setConnectionStatus(const char* status)
++{
++  connectionStatus = status;
++  redraw();
++}
++
++void DesktopWindow::frameReady()
++{
++  connectionStatus.clear();
++  redraw();
++}
++
+ const rfb::PixelFormat &DesktopWindow::getPreferredPF()
+ {
+   return viewport->getPreferredPF();
+@@ -317,7 +399,15 @@
+   // a format marker which won't take up space
+   maxNameSize = maxLen - strlen(labelFormat) + 2;
+ 
++  if (!cc) {
++    copy_label((std::string(vncServerName) + " - Z-Passage").c_str());
++    return;
++  }
+   name = cc->server.name();
++  if (plcPersistentWindow) {
++    copy_label((name + " - Z-Passage").c_str());
++    return;
++  }
+ 
+   if (name.size() > maxNameSize) {
+     if (maxNameSize <= strlen("...")) {
+@@ -485,6 +575,16 @@
+ 
+   int X, Y, W, H;
+ 
++  // No stale machine image or remote controls while disconnected/initialising.
++  if (!viewport || (plcPersistentWindow && !connectionStatus.empty())) {
++    fl_rectf(0, 0, w(), h(), 24, 30, 36);
++    fl_color(FL_WHITE);
++    fl_font(FL_HELVETICA, 16);
++    fl_draw(connectionStatus.c_str(), 12, 12, w()-24, h()-24,
++            FL_ALIGN_CENTER | FL_ALIGN_WRAP);
++    return;
++  }
++
+   // X11 needs an off screen buffer for compositing to avoid flicker,
+   // and alpha blending doesn't work for windows on Win32
+ #if !defined(__APPLE__)
+@@ -896,6 +996,14 @@
+ 
+ int DesktopWindow::handle(int event)
+ {
++  if (plcPersistentWindow && (event == FL_KEYDOWN || event == FL_SHORTCUT) &&
++      Fl::event_key() == FL_F + 11) {
++    if (fullscreen_active())
++      fullscreen_off();
++    else
++      fullscreen_on();
++    return 1;
++  }
+   switch (event) {
+   case FL_FULLSCREEN:
+     fullScreen.setParam(fullscreen_active());
+@@ -970,7 +1078,7 @@
+       }
+ #endif
+     }
+-    if (fullscreen_active()) {
++    if (viewport && fullscreen_active()) {
+       // calculate width of "edge" regions
+       edge_scroll_size_x = w() / EDGE_SCROLL_SIZE;
+       edge_scroll_size_y = h() / EDGE_SCROLL_SIZE;
+@@ -1070,8 +1178,21 @@
+ 
+ void DesktopWindow::fullscreen_on()
+ {
+-  bool allMonitors = fullScreenMode == "all";
+-  bool selectedMonitors = fullScreenMode == "selected";
++  bool allMonitors = !plcPersistentWindow && fullScreenMode == "all";
++  bool selectedMonitors = !plcPersistentWindow && fullScreenMode == "selected";
++#ifdef WIN32
++  if (plcPersistentWindow && !fullscreen_active()) {
++    HMONITOR monitor = nullptr;
++    if (shown())
++      monitor = MonitorFromWindow(fl_xid(this), MONITOR_DEFAULTTONEAREST);
++    else {
++      POINT point = {0, 0};
++      GetCursorPos(&point);
++      monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
++    }
++    plcFullscreenMonitor = plcMonitorId(monitor);
++  }
++#endif
+   int top, bottom, left, right;
+ 
+   if (not selectedMonitors and not allMonitors) {
+@@ -1190,7 +1311,7 @@
+ 
+   // FIXME: Push this stuff into FLTK.
+ 
+-  if (keyboardGrabbed)
++  if (keyboardGrabbed || !cc || !cc->readyForInput())
+     return;
+ 
+   if (!hasFocus())
+@@ -1363,8 +1484,29 @@
+   std::set<DesktopWindow *>::iterator iter;
+ 
+   for (iter = instances.begin(); iter != instances.end(); ++iter) {
+-    if ((*iter)->fullscreen_active())
+-      (*iter)->fullscreen_on();
++    DesktopWindow* window = *iter;
++    if (!window->fullscreen_active())
++      continue;
++#ifdef WIN32
++    if (plcPersistentWindow && !window->plcFullscreenMonitor.empty()) {
++      PLCMonitorSearch search = {&window->plcFullscreenMonitor, false};
++      BOOL enumerated = EnumDisplayMonitors(nullptr, nullptr, plcFindMonitor,
++                                           reinterpret_cast<LPARAM>(&search));
++      // A false return is expected if our callback found the monitor.
++      if (!search.found && enumerated) {
++        window->fullscreen_off();
++        fullScreen.setParam(false);
++        int x, y, w, h;
++        Fl::screen_work_area(x, y, w, h, 0);
++        int nw = std::min(window->w(), std::max(1, w - 40));
++        int nh = std::min(window->h(), std::max(1, h - 60));
++        window->resize(x + (w-nw)/2, y + (h-nh)/2, nw, nh);
++        window->plcFullscreenMonitor.clear();
++        continue;
++      }
++    }
++#endif
++    window->fullscreen_on();
+   }
+ }
+ 
+@@ -1375,7 +1517,7 @@
+   rfb::ScreenSet layout;
+   rfb::ScreenSet::const_iterator iter;
+ 
+-  if (viewOnly)
++  if (plcPersistentWindow || !cc || !viewport || !cc->readyForInput() || viewOnly)
+     return;
+ 
+   if (!::remoteResize)
+@@ -1538,6 +1680,11 @@
+ void DesktopWindow::repositionWidgets()
+ {
+   int new_x, new_y;
++  if (!viewport) {
++    hscroll->hide();
++    vscroll->hide();
++    return;
++  }
+ 
+   // Viewport position
+ 
+@@ -1651,6 +1798,8 @@
+ 
+ void DesktopWindow::scrollTo(int x, int y)
+ {
++  if (!viewport)
++    return;
+   x = hscroll->clamp(x);
+   y = vscroll->clamp(y);
+ 
+@@ -1685,7 +1834,7 @@
+ 
+   assert(self);
+ 
+-  if (!self->fullscreen_active())
++  if (!self->viewport || !self->fullscreen_active())
+     return;
+ 
+   mx = Fl::event_x();
+--- a/vncviewer/DesktopWindow.h
++++ b/vncviewer/DesktopWindow.h
+@@ -41,6 +41,12 @@
+ 
+   DesktopWindow(int w, int h, CConn* cc_);
+   ~DesktopWindow();
++
++  // PLC mode: the outer window owns its lifetime independently of the RFB session.
++  void attachConnection(int w, int h, CConn* connection);
++  void detachConnection();
++  void frameReady();
++  void setConnectionStatus(const char* status);
+ 
+   // Most efficient format (from DesktopWindow's point of view)
+   const rfb::PixelFormat &getPreferredPF();
+@@ -123,6 +129,11 @@
+ 
+ private:
+   CConn* cc;
++  Fl_Group* viewportGroup;
++  std::string connectionStatus;
++#ifdef WIN32
++  std::wstring plcFullscreenMonitor;
++#endif
+   Fl_Scrollbar *hscroll, *vscroll;
+   Viewport *viewport;
+   Surface *offscreen;
+--- a/vncviewer/Viewport.cxx
++++ b/vncviewer/Viewport.cxx
+@@ -96,6 +96,7 @@
+ Viewport::Viewport(int w, int h, CConn* cc_)
+   : Fl_Widget(0, 0, w, h), cc(cc_), frameBuffer(nullptr),
+     lastPointerPos(0, 0), lastButtonMask(0),
++    waitForNeutralPointer(plcPersistentWindow),
+     keyboard(nullptr), shortcutBypass(false), shortcutActive(false),
+     firstLEDState(true), pendingClientClipboard(false),
+     menuCtrlKey(false), menuAltKey(false), cursor(nullptr),
+@@ -150,6 +151,7 @@
+ 
+ Viewport::~Viewport()
+ {
++
+   // Unregister all timeouts in case they get a change tro trigger
+   // again later when this object is already gone.
+   Fl::remove_timeout(handlePointerTimeout, this);
+@@ -173,6 +175,12 @@
+   // them ourselves here
+ }
+ 
++
++void Viewport::removeSessionMenu()
++{
++  delete contextMenu;
++  contextMenu = nullptr;
++}
+ 
+ const rfb::PixelFormat &Viewport::getPreferredPF()
+ {
+@@ -268,6 +276,8 @@
+ 
+ void Viewport::handleClipboardRequest()
+ {
++  if (!cc->readyForInput())
++    return;
+   if (viewOnly)
+     return;
+ 
+@@ -276,6 +286,8 @@
+ 
+ void Viewport::handleClipboardAnnounce(bool available)
+ {
++  if (!cc->readyForInput())
++    return;
+   if (viewOnly)
+     return;
+ 
+@@ -300,6 +312,8 @@
+ 
+ void Viewport::handleClipboardData(const char* data)
+ {
++  if (!cc->readyForInput())
++    return;
+   size_t len;
+ 
+   if (!hasFocus())
+@@ -344,6 +358,8 @@
+ 
+ void Viewport::pushLEDState()
+ {
++  if (!cc->readyForInput())
++    return;
+   unsigned int ledState;
+ 
+   if (viewOnly)
+@@ -426,6 +442,8 @@
+ 
+ int Viewport::handle(int event)
+ {
++  if (!cc->readyForInput())
++    return 0;
+   std::string filtered;
+   int buttonMask, wheelMask;
+ 
+@@ -495,6 +513,13 @@
+       buttonMask |= 1 << 8;
+ #endif
+ 
++    if (waitForNeutralPointer) {
++      if (buttonMask == 0)
++        waitForNeutralPointer = false;
++      else
++        return 1;
++    }
++
+     if (event == FL_MOUSEWHEEL) {
+       wheelMask = 0;
+       if (Fl::event_dy() < 0)
+@@ -548,7 +573,7 @@
+ void Viewport::sendPointerEvent(const core::Point& pos,
+                                 uint16_t buttonMask)
+ {
+-  if (viewOnly)
++  if (!cc->readyForInput() || viewOnly)
+       return;
+ 
+   if ((pointerEventInterval == 0) || (buttonMask != lastButtonMask)) {
+@@ -584,7 +609,7 @@
+ 
+   assert(self);
+ 
+-  if (viewOnly)
++  if (!self->cc->readyForInput() || viewOnly)
+     return;
+ 
+   if (!sendClipboard)
+@@ -661,6 +686,8 @@
+   Viewport *self = (Viewport *)data;
+ 
+   assert(self);
++  if (!self->cc->readyForInput())
++    return;
+ 
+   try {
+     self->cc->writer()->writePointerEvent(self->lastPointerPos,
+@@ -675,7 +702,8 @@
+ void Viewport::resetKeyboard()
+ {
+   try {
+-    cc->releaseAllKeys();
++    if (cc->readyForInput())
++      cc->releaseAllKeys();
+   } catch (std::exception& e) {
+     vlog.error("%s", e.what());
+     abort_connection_with_unexpected_error(e);
+@@ -693,6 +721,17 @@
+ void Viewport::handleKeyPress(int systemKeyCode,
+                               uint32_t keyCode, uint32_t keySym)
+ {
++  if (!cc->readyForInput())
++    return;
++  if (plcPersistentWindow && keySym == XK_F11) {
++    if (pressedKeys.insert(systemKeyCode).second) {
++      if (window()->fullscreen_active())
++        window()->fullscreen_off();
++      else
++        ((DesktopWindow*)window())->fullscreen_on();
++    }
++    return;
++  }
+   pressedKeys.insert(systemKeyCode);
+ 
+   // Possible keyboard shortcut?
+@@ -818,6 +857,8 @@
+ 
+ void Viewport::handleKeyRelease(int systemKeyCode)
+ {
++  if (!cc->readyForInput())
++    return;
+   pressedKeys.erase(systemKeyCode);
+ 
+   if (pressedKeys.empty())
+@@ -890,7 +931,7 @@
+ 
+   assert(self);
+ 
+-  if (!self->hasFocus())
++  if (!self->cc->readyForInput() || !self->hasFocus())
+     return 0;
+ 
+   // Special event that means we temporarily lost some input
+--- a/vncviewer/Viewport.h
++++ b/vncviewer/Viewport.h
+@@ -42,6 +42,7 @@
+ 
+   Viewport(int w, int h, CConn* cc_);
+   ~Viewport();
++  void removeSessionMenu();
+ 
+   // Most efficient format (from Viewport's point of view)
+   const rfb::PixelFormat &getPreferredPF();
+@@ -112,6 +113,7 @@
+ 
+   core::Point lastPointerPos;
+   uint16_t lastButtonMask;
++  bool waitForNeutralPointer;
+ 
+   Keyboard* keyboard;
+   ShortcutHandler shortcutHandler;
+--- a/vncviewer/parameters.cxx
++++ b/vncviewer/parameters.cxx
+@@ -89,6 +89,11 @@
+                    "Give a dialog on connection problems rather than "
+                    "exiting immediately and ask for a reconnect.",
+                    true);
++
++core::BoolParameter
++  plcPersistentWindow("PLCPersistentWindow",
++                      "Keep a PLC session window open and retry transport failures",
++                      false);
+ 
+ core::StringParameter
+   passwordFile("PasswordFile",
+--- a/vncviewer/parameters.h
++++ b/vncviewer/parameters.h
+@@ -77,6 +77,7 @@
+ extern core::BoolParameter fullscreenSystemKeys;
+ extern core::BoolParameter alertOnFatalError;
+ extern core::BoolParameter reconnectOnError;
++extern core::BoolParameter plcPersistentWindow;
+ 
+ #ifndef WIN32
+ extern core::StringParameter via;
+--- a/vncviewer/vncviewer.cxx
++++ b/vncviewer/vncviewer.cxx
+@@ -23,6 +23,7 @@
+ #endif
+ 
+ #include <assert.h>
++#include <chrono>
+ #include <string.h>
+ #include <stdio.h>
+ #include <ctype.h>
+@@ -52,6 +53,7 @@
+ #include <core/Logger_stdio.h>
+ #include <core/LogWriter.h>
+ #include <core/Timer.h>
++#include <core/time.h>
+ 
+ #ifdef HAVE_GNUTLS
+ #include <rfb/CSecurityTLS.h>
+@@ -60,6 +62,7 @@
+ #include <core/xdgdirs.h>
+ 
+ #include <network/TcpSocket.h>
++#include <rdr/InStream.h>
+ 
+ #include <FL/Fl_PNG_Image.H>
+ #include <FL/Fl_Sys_Menu_Bar.H>
+@@ -71,6 +74,7 @@
+ #include "i18n.h"
+ #include "parameters.h"
+ #include "CConn.h"
++#include "DesktopWindow.h"
+ #include "ServerDialog.h"
+ #include "UserDialog.h"
+ #include "touch.h"
+@@ -91,6 +95,9 @@
+ static bool exitMainloop = false;
+ static char *exitError = nullptr;
+ static bool fatalError = false;
++static bool plcLoop = false;
++static bool transportLost = false;
++static bool userClosed = false;
+ 
+ static const char *about_text()
+ {
+@@ -154,13 +161,25 @@
+ }
+ 
+ void abort_connection_with_unexpected_error(const std::exception &e) {
++  if (plcLoop && (dynamic_cast<const core::socket_error*>(&e) ||
++                  dynamic_cast<const rdr::end_of_stream*>(&e))) {
++    connection_lost(e.what());
++    return;
++  }
+   abort_connection(_("An unexpected error occurred when communicating "
+                      "with the server:\n\n%s"), e.what());
+ }
+ 
+ void disconnect()
+ {
++  userClosed = true;
+   exitMainloop = true;
++}
++
++void connection_lost(const char* reason)
++{
++  transportLost = true;
++  abort_connection("%s", reason);
+ }
+ 
+ bool should_disconnect()
+@@ -174,8 +193,60 @@
+   fl_message("%s", about_text());
+ }
+ 
++// One independently owned HMI window per viewer process. Only the RFB
++// connection and its viewport are recreated on a transport failure.
++static void plc_mainloop(const char* vncserver)
++{
++  plcLoop = true;
++  userClosed = false;
++  DesktopWindow* window = new DesktopWindow(800, 600, nullptr);
++  while (!userClosed && !fatalError) {
++    exitMainloop = false;
++    transportLost = false;
++    window->setConnectionStatus("Connecting to PLC...");
++    CConn* cc = new CConn(window);
++    cc->connect(vncserver);
++    while (!exitMainloop) {
++      int next = core::Timer::checkTimeouts();
++      if (next < 0)
++        next = INT_MAX;
++      if (Fl::wait((double)next / 1000.0) < 0.0) {
++        userClosed = true;
++        break;
++      }
++    }
++    delete cc;
++    if (userClosed || fatalError)
++      break;
++    if (!transportLost) {
++      // Authentication/protocol errors must not be retried blindly.
++      window->setConnectionStatus(exitError ? exitError : "Session ended.");
++      while (!userClosed && !fatalError && Fl::wait() >= 0.0) {}
++      break;
++    }
++    free(exitError);
++    exitError = nullptr;
++    window->setConnectionStatus("Connection lost. Retrying in 2 seconds...");
++    const auto retryAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
++    while (!userClosed && !fatalError && std::chrono::steady_clock::now() < retryAt) {
++      if (Fl::wait(0.05) < 0.0) {
++        userClosed = true;
++        break;
++      }
++    }
++  }
++  delete window;
++  free(exitError);
++  exitError = nullptr;
++  plcLoop = false;
++}
++
+ static void mainloop(const char* vncserver, network::Socket* sock)
+ {
++  if (plcPersistentWindow && !sock) {
++    plc_mainloop(vncserver);
++    return;
++  }
+   while (true) {
+     CConn *cc;
+ 
+--- a/vncviewer/vncviewer.h
++++ b/vncviewer/vncviewer.h
+@@ -28,6 +28,7 @@
+ void abort_connection_with_unexpected_error(const std::exception &);
+ 
+ void disconnect();
++void connection_lost(const char* reason);
+ bool should_disconnect();
+ 
+ void about_vncviewer();

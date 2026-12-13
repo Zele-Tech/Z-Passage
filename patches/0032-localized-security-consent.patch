@@ -1,0 +1,170 @@
+--- /dev/null
++++ b/vncviewer/PlcSecurityText.h
+@@ -0,0 +1,51 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Z-Passage contribution by Zele-Tech (2026).
++#pragma once
++#include <string>
++namespace plc {
++enum class SecurityText { Title, UnknownIssuer, NotYetValid, Expired, InsecureAlgorithm, HostnameMismatch, Changed, Risk, Fingerprint, Accept, Reject, Details };
++inline const char* securityText(const std::string& lang, SecurityText key) {
++  static const char* codes[]={"hr","en","de","fr","es","pt","pl","sl","it","cs","tr","ru","nl","hu","zh-CN","zh-TW","ja","ko","he","ar","hi","vi","th","id"};
++  static const char* const labels[][24]={
++    {"Sigurnosno upozorenje", "Security warning", "Sicherheitswarnung", "Avertissement de sécurité", "Advertencia de seguridad", "Aviso de segurança", "Ostrzeżenie o zabezpieczeniach", "Varnostno opozorilo", "Avviso di sicurezza", "Bezpečnostní upozornění", "Güvenlik uyarısı", "Предупреждение безопасности", "Beveiligingswaarschuwing", "Biztonsági figyelmeztetés", "安全警告", "安全警告", "セキュリティ警告", "보안 경고", "אזהרת אבטחה", "تحذير أمني", "सुरक्षा चेतावनी", "Cảnh báo bảo mật", "คำเตือนด้านความปลอดภัย", "Peringatan keamanan"}, // Title
++    {"Certifikat je potpisao nepoznati izdavatelj.", "The certificate was signed by an unknown authority.", "Das Zertifikat wurde von einer unbekannten Stelle signiert.", "Le certificat a été signé par une autorité inconnue.", "El certificado fue firmado por una autoridad desconocida.", "O certificado foi assinado por uma autoridade desconhecida.", "Certyfikat został podpisany przez nieznany urząd.", "Potrdilo je podpisal neznan izdajatelj.", "Il certificato è stato firmato da un’autorità sconosciuta.", "Certifikát podepsala neznámá autorita.", "Sertifika bilinmeyen bir yetkili tarafından imzalanmış.", "Сертификат подписан неизвестным центром сертификации.", "Het certificaat is ondertekend door een onbekende instantie.", "A tanúsítványt ismeretlen hitelesítő írta alá.", "证书由未知的证书颁发机构签署。", "憑證由未知的憑證授權單位簽署。", "証明書は不明な認証局によって署名されています。", "알 수 없는 인증 기관이 인증서에 서명했습니다.", "האישור נחתם על ידי רשות לא מוכרת.", "تم توقيع الشهادة من جهة غير معروفة.", "प्रमाणपत्र पर किसी अज्ञात प्राधिकरण ने हस्ताक्षर किए हैं।", "Chứng chỉ được ký bởi một tổ chức không xác định.", "ใบรับรองลงนามโดยหน่วยงานที่ไม่รู้จัก", "Sertifikat ditandatangani oleh otoritas yang tidak dikenal."}, // UnknownIssuer
++    {"Certifikat još nije valjan.", "The certificate is not yet valid.", "Das Zertifikat ist noch nicht gültig.", "Le certificat n’est pas encore valide.", "El certificado aún no es válido.", "O certificado ainda não é válido.", "Certyfikat nie jest jeszcze ważny.", "Potrdilo še ni veljavno.", "Il certificato non è ancora valido.", "Certifikát zatím není platný.", "Sertifika henüz geçerli değil.", "Сертификат ещё недействителен.", "Het certificaat is nog niet geldig.", "A tanúsítvány még nem érvényes.", "证书尚未生效。", "憑證尚未生效。", "証明書はまだ有効ではありません。", "인증서가 아직 유효하지 않습니다.", "האישור עדיין אינו בתוקף.", "الشهادة غير صالحة بعد.", "प्रमाणपत्र अभी मान्य नहीं है।", "Chứng chỉ chưa có hiệu lực.", "ใบรับรองยังไม่มีผลใช้ได้", "Sertifikat belum berlaku."}, // NotYetValid
++    {"Certifikat je istekao.", "The certificate has expired.", "Das Zertifikat ist abgelaufen.", "Le certificat a expiré.", "El certificado ha caducado.", "O certificado expirou.", "Certyfikat wygasł.", "Potrdilo je poteklo.", "Il certificato è scaduto.", "Platnost certifikátu vypršela.", "Sertifikanın süresi dolmuş.", "Срок действия сертификата истёк.", "Het certificaat is verlopen.", "A tanúsítvány lejárt.", "证书已过期。", "憑證已過期。", "証明書の有効期限が切れています。", "인증서가 만료되었습니다.", "תוקף האישור פג.", "انتهت صلاحية الشهادة.", "प्रमाणपत्र की अवधि समाप्त हो गई है।", "Chứng chỉ đã hết hạn.", "ใบรับรองหมดอายุแล้ว", "Sertifikat telah kedaluwarsa."}, // Expired
++    {"Certifikat koristi nesiguran algoritam.", "The certificate uses an insecure algorithm.", "Das Zertifikat verwendet einen unsicheren Algorithmus.", "Le certificat utilise un algorithme non sécurisé.", "El certificado utiliza un algoritmo inseguro.", "O certificado utiliza um algoritmo inseguro.", "Certyfikat używa niebezpiecznego algorytmu.", "Potrdilo uporablja nevaren algoritem.", "Il certificato utilizza un algoritmo non sicuro.", "Certifikát používá nezabezpečený algoritmus.", "Sertifika güvenli olmayan bir algoritma kullanıyor.", "Сертификат использует небезопасный алгоритм.", "Het certificaat gebruikt een onveilig algoritme.", "A tanúsítvány nem biztonságos algoritmust használ.", "证书使用不安全的算法。", "憑證使用不安全的演算法。", "証明書は安全でないアルゴリズムを使用しています。", "인증서가 안전하지 않은 알고리즘을 사용합니다.", "האישור משתמש באלגוריתם לא מאובטח.", "تستخدم الشهادة خوارزمية غير آمنة.", "प्रमाणपत्र असुरक्षित एल्गोरिदम का उपयोग करता है।", "Chứng chỉ sử dụng thuật toán không an toàn.", "ใบรับรองใช้อัลกอริทึมที่ไม่ปลอดภัย", "Sertifikat menggunakan algoritme yang tidak aman."}, // InsecureAlgorithm
++    {"Naziv poslužitelja ne odgovara certifikatu.", "The hostname does not match the certificate.", "Der Hostname stimmt nicht mit dem Zertifikat überein.", "Le nom d’hôte ne correspond pas au certificat.", "El nombre de host no coincide con el certificado.", "O nome do anfitrião não corresponde ao certificado.", "Nazwa hosta nie odpowiada certyfikatowi.", "Ime gostitelja se ne ujema s potrdilom.", "Il nome host non corrisponde al certificato.", "Název hostitele neodpovídá certifikátu.", "Ana bilgisayar adı sertifikayla eşleşmiyor.", "Имя узла не соответствует сертификату.", "De hostnaam komt niet overeen met het certificaat.", "A gépnév nem egyezik a tanúsítvánnyal.", "主机名与证书不匹配。", "主機名稱與憑證不符。", "ホスト名が証明書と一致しません。", "호스트 이름이 인증서와 일치하지 않습니다.", "שם המארח אינו תואם לאישור.", "اسم المضيف لا يطابق الشهادة.", "होस्ट नाम प्रमाणपत्र से मेल नहीं खाता।", "Tên máy chủ không khớp với chứng chỉ.", "ชื่อโฮสต์ไม่ตรงกับใบรับรอง", "Nama host tidak cocok dengan sertifikat."}, // HostnameMismatch
++    {"Ovaj je poslužitelj prije imao drugi certifikat.", "This server was previously known with a different certificate.", "Für diesen Server war bisher ein anderes Zertifikat bekannt.", "Un autre certificat était précédemment connu pour ce serveur.", "Este servidor tenía anteriormente otro certificado conocido.", "Este servidor tinha anteriormente outro certificado conhecido.", "Ten serwer miał wcześniej inny znany certyfikat.", "Za ta strežnik je bilo prej znano drugo potrdilo.", "In precedenza era noto un certificato diverso per questo server.", "Pro tento server byl dříve znám jiný certifikát.", "Bu sunucu daha önce farklı bir sertifikayla biliniyordu.", "Ранее для этого сервера был известен другой сертификат.", "Voor deze server was eerder een ander certificaat bekend.", "A kiszolgálóhoz korábban másik tanúsítvány tartozott.", "此服务器之前使用的是另一份已知证书。", "此伺服器先前使用另一份已知憑證。", "このサーバーには以前、別の証明書が登録されていました。", "이 서버에는 이전에 다른 인증서가 등록되어 있었습니다.", "לשרת זה היה בעבר אישור מוכר אחר.", "كان لهذا الخادم شهادة مختلفة معروفة سابقًا.", "इस सर्वर का पहले कोई अन्य ज्ञात प्रमाणपत्र था।", "Máy chủ này trước đây có chứng chỉ khác đã biết.", "ก่อนหน้านี้เซิร์ฟเวอร์นี้ใช้ใบรับรองอื่นที่รู้จัก", "Server ini sebelumnya dikenal dengan sertifikat yang berbeda."}, // Changed
++    {"Netko bi se mogao lažno predstavljati kao poslužitelj. Ne biste trebali nastaviti. Želite li ipak napraviti iznimku za ovaj poslužitelj?", "Someone could be impersonating the server. You should not continue. Do you still want to make an exception for this server?", "Jemand könnte sich als Server ausgeben. Sie sollten nicht fortfahren. Trotzdem eine Ausnahme für diesen Server machen?", "Quelqu’un pourrait usurper l’identité du serveur. Vous ne devriez pas continuer. Voulez-vous tout de même créer une exception pour ce serveur ?", "Alguien podría estar suplantando al servidor. No debería continuar. ¿Desea hacer una excepción para este servidor de todos modos?", "Alguém poderá estar a fazer-se passar pelo servidor. Não deve continuar. Pretende mesmo criar uma exceção para este servidor?", "Ktoś może podszywać się pod serwer. Nie należy kontynuować. Czy mimo to utworzyć wyjątek dla tego serwera?", "Nekdo se morda izdaja za strežnik. Ne bi smeli nadaljevati. Želite vseeno ustvariti izjemo za ta strežnik?", "Qualcuno potrebbe impersonare il server. Non dovresti continuare. Vuoi comunque creare un’eccezione per questo server?", "Někdo se může vydávat za server. Neměli byste pokračovat. Chcete přesto vytvořit výjimku pro tento server?", "Birisi sunucunun kimliğine bürünüyor olabilir. Devam etmemelisiniz. Yine de bu sunucu için istisna oluşturmak istiyor musunuz?", "Кто-то может выдавать себя за сервер. Не следует продолжать. Всё равно создать исключение для этого сервера?", "Iemand kan zich voordoen als de server. U moet niet doorgaan. Wilt u toch een uitzondering voor deze server maken?", "Valaki a kiszolgálónak adhatja ki magát. Nem ajánlott folytatni. Mégis kivételt szeretne létrehozni ehhez a kiszolgálóhoz?", "可能有人正在冒充服务器。您不应继续。仍要为此服务器添加例外吗？", "可能有人正在冒充伺服器。您不應繼續。仍要為此伺服器新增例外嗎？", "第三者がサーバーになりすましている可能性があります。続行しないでください。それでもこのサーバーを例外として許可しますか？", "누군가 서버를 사칭하고 있을 수 있습니다. 계속하지 않는 것이 좋습니다. 그래도 이 서버에 예외를 추가하시겠습니까?", "ייתכן שמישהו מתחזה לשרת. לא מומלץ להמשיך. האם בכל זאת ליצור חריג עבור שרת זה?", "قد ينتحل شخص ما هوية الخادم. يجب عدم المتابعة. هل تريد رغم ذلك إنشاء استثناء لهذا الخادم؟", "कोई सर्वर का रूप धारण कर सकता है। आपको आगे नहीं बढ़ना चाहिए। क्या फिर भी इस सर्वर के लिए अपवाद बनाना चाहते हैं?", "Có thể có người đang giả mạo máy chủ. Bạn không nên tiếp tục. Bạn vẫn muốn tạo ngoại lệ cho máy chủ này?", "อาจมีผู้แอบอ้างเป็นเซิร์ฟเวอร์ คุณไม่ควรดำเนินการต่อ ยังต้องการสร้างข้อยกเว้นสำหรับเซิร์ฟเวอร์นี้หรือไม่", "Seseorang mungkin menyamar sebagai server. Anda tidak seharusnya melanjutkan. Tetap buat pengecualian untuk server ini?"}, // Risk
++    {"Provjerite otisak ključa poslužitelja prema pouzdanom izvoru. Prihvatite samo ako se podudara.", "Verify the server key fingerprint against a trusted source. Accept only if it matches.", "Prüfen Sie den Fingerabdruck des Serverschlüssels anhand einer vertrauenswürdigen Quelle. Nur bei Übereinstimmung akzeptieren.", "Vérifiez l’empreinte de la clé du serveur auprès d’une source fiable. Acceptez uniquement si elle correspond.", "Verifique la huella de la clave del servidor con una fuente de confianza. Acepte solo si coincide.", "Verifique a impressão digital da chave do servidor numa fonte de confiança. Aceite apenas se corresponder.", "Sprawdź odcisk klucza serwera w zaufanym źródle. Zaakceptuj tylko w razie zgodności.", "Preverite prstni odtis ključa strežnika pri zaupanja vrednem viru. Sprejmite le, če se ujema.", "Verifica l’impronta della chiave del server con una fonte attendibile. Accetta solo se corrisponde.", "Ověřte otisk klíče serveru u důvěryhodného zdroje. Přijměte pouze při shodě.", "Sunucu anahtarı parmak izini güvenilir bir kaynakla doğrulayın. Yalnızca eşleşirse kabul edin.", "Сверьте отпечаток ключа сервера с доверенным источником. Принимайте только при совпадении.", "Controleer de vingerafdruk van de serversleutel via een betrouwbare bron. Accepteer alleen bij overeenkomst.", "Ellenőrizze a kiszolgáló kulcsának ujjlenyomatát megbízható forrásból. Csak egyezés esetén fogadja el.", "请通过可信来源核对服务器密钥指纹。仅在匹配时接受。", "請透過可信來源核對伺服器金鑰指紋。僅在相符時接受。", "信頼できる情報源でサーバーキーのフィンガープリントを確認し、一致する場合のみ承認してください。", "신뢰할 수 있는 출처에서 서버 키 지문을 확인하고 일치할 때만 수락하세요.", "יש לאמת את טביעת האצבע של מפתח השרת מול מקור מהימן. יש לאשר רק אם היא תואמת.", "تحقق من بصمة مفتاح الخادم من مصدر موثوق. لا تقبل إلا عند التطابق.", "विश्वसनीय स्रोत से सर्वर कुंजी के फ़िंगरप्रिंट की पुष्टि करें। मेल खाने पर ही स्वीकार करें।", "Xác minh dấu vân tay khóa máy chủ bằng nguồn đáng tin cậy. Chỉ chấp nhận nếu khớp.", "ตรวจสอบลายนิ้วมือของคีย์เซิร์ฟเวอร์จากแหล่งที่เชื่อถือได้ ยอมรับเฉพาะเมื่อข้อมูลตรงกัน", "Verifikasi sidik jari kunci server melalui sumber tepercaya. Terima hanya jika cocok."}, // Fingerprint
++    {"Prihvati", "Accept", "Akzeptieren", "Accepter", "Aceptar", "Aceitar", "Akceptuj", "Sprejmi", "Accetta", "Přijmout", "Kabul et", "Принять", "Accepteren", "Elfogadás", "接受", "接受", "承認", "수락", "אישור", "قبول", "स्वीकार करें", "Chấp nhận", "ยอมรับ", "Terima"}, // Accept
++    {"Odbij", "Reject", "Ablehnen", "Refuser", "Rechazar", "Rejeitar", "Odrzuć", "Zavrni", "Rifiuta", "Odmítnout", "Reddet", "Отклонить", "Weigeren", "Elutasítás", "拒绝", "拒絕", "拒否", "거부", "דחייה", "رفض", "अस्वीकार करें", "Từ chối", "ปฏิเสธ", "Tolak"}, // Reject
++    {"Izvorni tehnički detalji", "Original technical details", "Technische Originaldetails", "Détails techniques d’origine", "Detalles técnicos originales", "Detalhes técnicos originais", "Oryginalne szczegóły techniczne", "Izvirne tehnične podrobnosti", "Dettagli tecnici originali", "Původní technické údaje", "Özgün teknik ayrıntılar", "Исходные технические сведения", "Oorspronkelijke technische details", "Eredeti műszaki részletek", "原始技术详细信息", "原始技術詳細資料", "元の技術情報", "원본 기술 세부 정보", "פרטים טכניים מקוריים", "التفاصيل التقنية الأصلية", "मूल तकनीकी विवरण", "Chi tiết kỹ thuật gốc", "รายละเอียดทางเทคนิคต้นฉบับ", "Detail teknis asli"}, // Details
++  };
++  unsigned i=1; for(unsigned n=0;n<sizeof(codes)/sizeof(codes[0]);++n) if(lang==codes[n]) {i=n; break;}
++  return labels[static_cast<unsigned>(key)][i];
++}
++struct SecurityPrompt { std::string summary; std::string original; bool recognized; };
++// Presentation only: never change the protocol's certificate checks or trust decisions.
++// Match upstream titles and fixed prefixes; keep the complete original diagnostic
++// (including certificate data, hostname and fingerprint) intact for inspection.
++inline SecurityPrompt securityPrompt(const std::string& lang, const char* title, const char* text) {
++  using S=SecurityText;
++  const std::string t=title?title:"", body=text?text:"";
++  const std::string changed="This host is previously known with a different certificate, and ";
++  bool wasChanged=t=="Unexpected server certificate" && body.compare(0,changed.size(),changed)==0;
++  S reason=S::Title;
++  if(t=="Server key fingerprint" && body.find("Fingerprint: ")!=std::string::npos)
++    return {securityText(lang,S::Fingerprint),body,true};
++  if(t=="Unknown certificate issuer" || (wasChanged && body.find(changed+"the new certificate has been signed by an unknown authority:")==0)) reason=S::UnknownIssuer;
++  else if(t=="Certificate is not yet valid" || (wasChanged && body.find(changed+"the new certificate is not yet valid:")==0)) reason=S::NotYetValid;
++  else if(t=="Expired certificate" || (wasChanged && body.find(changed+"the new certificate has expired:")==0)) reason=S::Expired;
++  else if(t=="Insecure certificate algorithm" || (wasChanged && body.find(changed+"the new certificate uses an insecure algorithm:")==0)) reason=S::InsecureAlgorithm;
++  else if(t=="Certificate hostname mismatch" || (wasChanged && body.find(changed+"the specified hostname \"")==0)) reason=S::HostnameMismatch;
++  else return {"",body,false};
++  std::string summary;
++  if(wasChanged) summary=std::string(securityText(lang,S::Changed))+"\n\n";
++  summary+=securityText(lang,reason);
++  summary+="\n\n";
++  summary+=securityText(lang,S::Risk);
++  return {summary,body,true};
++}
++}
+--- a/vncviewer/PlcNativeDialog.h
++++ b/vncviewer/PlcNativeDialog.h
+@@ -5,6 +5,7 @@
+ #include <windows.h>
+ #include <commctrl.h>
+ #include "PlcAuthText.h"
++#include "PlcSecurityText.h"
+ #include <string>
+ namespace plc {
+ inline std::wstring dialogWide(const char* value) {
+@@ -21,6 +22,30 @@
+   if(caption.empty()) caption=L"Z-Passage HMI";
+   if(text.empty()) return 0; // fail closed rather than show a blank trust prompt
+   return MessageBoxW(owner,text.c_str(),caption.c_str(),flags);
++}
++// Return -1 only if the native task dialog is unavailable. No implicit acceptance.
++inline int nativeSecurityConsent(HWND owner,const std::string& lang,const SecurityPrompt& prompt) {
++  using S=SecurityText;
++  using DialogProc=HRESULT (WINAPI*)(const TASKDIALOGCONFIG*,int*,int*,BOOL*);
++  HMODULE module=GetModuleHandleW(L"comctl32.dll");
++  auto proc=module?reinterpret_cast<DialogProc>(GetProcAddress(module,"TaskDialogIndirect")):nullptr;
++  if(!proc || !prompt.recognized || prompt.original.empty())return -1;
++  const auto heading=dialogWide(securityText(lang,S::Title));
++  const auto content=dialogWide(prompt.summary.c_str());
++  const auto details=dialogWide((std::string(securityText(lang,S::Details))+"\n\n"+prompt.original).c_str());
++  const auto accept=dialogWide(securityText(lang,S::Accept));
++  const auto reject=dialogWide(securityText(lang,S::Reject));
++  if(heading.empty()||content.empty()||details.empty()||accept.empty()||reject.empty())return -1;
++  const TASKDIALOG_BUTTON buttons[]={{100,reject.c_str()},{101,accept.c_str()}};
++  TASKDIALOGCONFIG cfg={};cfg.cbSize=sizeof(cfg);cfg.hwndParent=owner;
++  cfg.dwFlags=static_cast<TASKDIALOG_FLAGS>(TDF_ALLOW_DIALOG_CANCELLATION|TDF_EXPANDED_BY_DEFAULT);
++  if(lang=="he"||lang=="ar")cfg.dwFlags=static_cast<TASKDIALOG_FLAGS>(cfg.dwFlags|TDF_RTL_LAYOUT);
++  cfg.pszWindowTitle=L"Z-Passage HMI";cfg.pszMainInstruction=heading.c_str();cfg.pszContent=content.c_str();
++  cfg.pszExpandedInformation=details.c_str();cfg.pszMainIcon=TD_WARNING_ICON;
++  cfg.cButtons=2;cfg.pButtons=buttons;cfg.nDefaultButton=100;
++  int selected=0;
++  if(FAILED(proc(&cfg,&selected,nullptr,nullptr)))return -1;
++  return selected==101?1:0;
+ }
+ // Return 0=cancel, 1=retry, 2=edit; -1 means native dialog unavailable.
+ // No server-controlled text or credential is passed to the dialog.
+--- a/vncviewer/UserDialog.cxx
++++ b/vncviewer/UserDialog.cxx
+@@ -388,6 +388,18 @@
+     case rfb::M_ICONWARNING: icon=MB_ICONWARNING; break;
+     default: break;
+     }
++    // All eleven known TLS/RSA consent prompts receive localized explanations
++    // and decision labels. Preserve the original diagnostic even on fallback.
++    if ((flags & 0xf)==rfb::M_YESNO) {
++      const auto lang=plcLanguage.getValueStr();
++      const auto prompt=plc::securityPrompt(lang,title,text);
++      if(prompt.recognized) {
++        int consent=plc::nativeSecurityConsent(GetActiveWindow(),lang,prompt);
++        if(consent>=0)return consent==1;
++        auto body=prompt.summary+"\n\n"+plc::securityText(lang,plc::SecurityText::Details)+"\n\n"+prompt.original;
++        return plc::nativeMessage(GetActiveWindow(),plc::securityText(lang,plc::SecurityText::Title),body.c_str(),MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)==IDYES;
++      }
++    }
+     std::string caption="Z-Passage HMI";
+     if(title && *title) caption+=std::string(" - ")+title;
+     int result=plc::nativeMessage(GetActiveWindow(),caption.c_str(),text,buttons|icon);
+--- a/FORK_CHANGES.md
++++ b/FORK_CHANGES.md
+@@ -100,3 +100,6 @@
+ 
+ ## Patch 0030 — V0.98 development phase 07 (2026-12-11)
+ Expanded dedicated PLC HMI authentication, connection, retry and menu catalogues to 24 languages. Route authentication failures through localized labels, with an optional Windows Unicode task dialog and a localized FLTK fallback. Runtime Windows testing remains pending.
++
++## Patch 0032 — V0.98 candidate (2026-12-11)
++- `vncviewer/PlcSecurityText.h`: localized security prompt summaries and decisions in 24 languages. All original technical details preserved; no changes to TLS or RSA certificate/key verification or acceptance rules.
+--- a/vncviewer/CConn.cxx
++++ b/vncviewer/CConn.cxx
+@@ -220,6 +220,10 @@
+         connection_lost(e.what(), plc::LossReason::TcpFailed);
+         return;
+       }
++      if (persistentWindow) {
++        abort_connection_with_unexpected_error(e);
++        return;
++      }
+       abort_connection(_("Failed to connect to \"%s\":\n\n%s"),
+                        vncServerName, e.what());
+       return;
+--- a/vncviewer/PlcConnectionText.h
++++ b/vncviewer/PlcConnectionText.h
+@@ -5,7 +5,7 @@
+ #include <string>
+ namespace plc {
+ enum class LossReason { None, Transport, LocalLink, TcpTimeout, TcpFailed, HandshakeTimeout, FrameTimeout, PeerClosed, Codec, Paused };
+-enum class ConnectionText { Transport, LocalLink, TcpTimeout, TcpFailed, HandshakeTimeout, FrameTimeout, PeerClosed, Codec, Paused, Tcp, Handshake, Frame, Cancel, Fit, Auto, Manual, ViewOnly, Control, Retry, Updates, HmiSettings, SaveFailed, SessionEnded, SecurityMismatch, ProtocolFailed };
++enum class ConnectionText { Transport, LocalLink, TcpTimeout, TcpFailed, HandshakeTimeout, FrameTimeout, PeerClosed, Codec, Paused, Tcp, Handshake, Frame, Cancel, Fit, Auto, Manual, ViewOnly, Control, Retry, Updates, HmiSettings, SaveFailed, SessionEnded, SecurityMismatch, ProtocolFailed, OpenSavedPlc };
+ inline const char* connectionText(const std::string& lang, ConnectionText key) {
+   static const char* codes[]={"hr","en","de","fr","es","pt","pl","sl","it","cs","tr","ru","nl","hu","zh-CN","zh-TW","ja","ko","he","ar","hi","vi","th","id"};
+   static const char* const labels[][24]={
+@@ -34,6 +34,7 @@
+     {"Sesija završena.", "Session ended.", "Sitzung beendet.", "Session terminée.", "Sesión finalizada.", "Sessão terminada.", "Sesja zakończona.", "Seja končana.", "Sessione terminata.", "Relace ukončena.", "Oturum sona erdi.", "Сеанс завершён.", "Sessie beëindigd.", "A munkamenet véget ért.", "会话已结束。", "工作階段已結束。", "セッションが終了しました。", "세션이 종료되었습니다.", "ההפעלה הסתיימה.", "انتهت الجلسة.", "सत्र समाप्त हुआ।", "Phiên đã kết thúc.", "เซสชันสิ้นสุดแล้ว", "Sesi berakhir."}, // SessionEnded
+     {"PLC i aplikacija nemaju zajednički način VNC autentifikacije. Provjerite sigurnosne postavke PLC-a.", "The PLC and app have no compatible VNC authentication method. Check the PLC security settings.", "SPS und App haben kein gemeinsames VNC-Authentifizierungsverfahren. Prüfen Sie die Sicherheitseinstellungen der SPS.", "L’automate et l’application n’ont aucune méthode d’authentification VNC compatible. Vérifiez les paramètres de sécurité de l’automate.", "El PLC y la aplicación no tienen un método de autenticación VNC compatible. Compruebe los ajustes de seguridad del PLC.", "O PLC e a aplicação não têm um método de autenticação VNC compatível. Verifique as definições de segurança do PLC.", "PLC i aplikacja nie mają zgodnej metody uwierzytelniania VNC. Sprawdź ustawienia zabezpieczeń PLC.", "PLC in aplikacija nimata združljivega načina overjanja VNC. Preverite varnostne nastavitve PLC-ja.", "Il PLC e l’app non hanno un metodo di autenticazione VNC compatibile. Controllare le impostazioni di sicurezza del PLC.", "PLC a aplikace nemají kompatibilní způsob ověření VNC. Zkontrolujte nastavení zabezpečení PLC.", "PLC ve uygulama uyumlu bir VNC kimlik doğrulama yöntemine sahip değil. PLC güvenlik ayarlarını kontrol edin.", "У ПЛК и приложения нет совместимого метода аутентификации VNC. Проверьте настройки безопасности ПЛК.", "De PLC en de app hebben geen compatibele VNC-authenticatiemethode. Controleer de beveiligingsinstellingen van de PLC.", "A PLC és az alkalmazás nem rendelkezik kompatibilis VNC-hitelesítési móddal. Ellenőrizze a PLC biztonsági beállításait.", "PLC 和应用程序没有兼容的 VNC 身份验证方式。请检查 PLC 安全设置。", "PLC 與應用程式沒有相容的 VNC 驗證方式。請檢查 PLC 安全設定。", "PLC とアプリに互換性のある VNC 認証方式がありません。PLC のセキュリティ設定を確認してください。", "PLC와 앱에 호환되는 VNC 인증 방식이 없습니다. PLC 보안 설정을 확인하세요.", "אין שיטת אימות VNC תואמת בין ה-PLC ליישום. בדקו את הגדרות האבטחה של ה-PLC.", "لا توجد طريقة مصادقة VNC متوافقة بين PLC والتطبيق. تحقق من إعدادات أمان PLC.", "PLC और ऐप में संगत VNC प्रमाणीकरण विधि नहीं है। PLC की सुरक्षा सेटिंग्स जाँचें।", "PLC và ứng dụng không có phương thức xác thực VNC tương thích. Hãy kiểm tra cài đặt bảo mật PLC.", "PLC และแอปไม่มีวิธีการยืนยันตัวตน VNC ที่เข้ากันได้ โปรดตรวจสอบการตั้งค่าความปลอดภัยของ PLC", "PLC dan aplikasi tidak memiliki metode autentikasi VNC yang kompatibel. Periksa pengaturan keamanan PLC."}, // SecurityMismatch
+     {"VNC komunikacija nije uspjela. Provjerite postavke veze i PLC-a.", "VNC communication failed. Check the connection and PLC settings.", "VNC-Kommunikation fehlgeschlagen. Prüfen Sie die Verbindungs- und SPS-Einstellungen.", "La communication VNC a échoué. Vérifiez la connexion et les paramètres de l’automate.", "Falló la comunicación VNC. Compruebe la conexión y los ajustes del PLC.", "A comunicação VNC falhou. Verifique a ligação e as definições do PLC.", "Komunikacja VNC nie powiodła się. Sprawdź połączenie i ustawienia PLC.", "Komunikacija VNC ni uspela. Preverite povezavo in nastavitve PLC-ja.", "Comunicazione VNC non riuscita. Controllare la connessione e le impostazioni del PLC.", "Komunikace VNC selhala. Zkontrolujte připojení a nastavení PLC.", "VNC iletişimi başarısız oldu. Bağlantıyı ve PLC ayarlarını kontrol edin.", "Ошибка связи VNC. Проверьте соединение и настройки ПЛК.", "VNC-communicatie mislukt. Controleer de verbinding en de PLC-instellingen.", "A VNC-kommunikáció sikertelen. Ellenőrizze a kapcsolatot és a PLC beállításait.", "VNC 通信失败。请检查连接和 PLC 设置。", "VNC 通訊失敗。請檢查連線和 PLC 設定。", "VNC 通信に失敗しました。接続と PLC の設定を確認してください。", "VNC 통신에 실패했습니다. 연결 및 PLC 설정을 확인하세요.", "תקשורת VNC נכשלה. בדקו את החיבור ואת הגדרות ה-PLC.", "فشل اتصال VNC. تحقق من الاتصال وإعدادات PLC.", "VNC संचार विफल हुआ। कनेक्शन और PLC सेटिंग्स जाँचें।", "Giao tiếp VNC thất bại. Hãy kiểm tra kết nối và cài đặt PLC.", "การสื่อสาร VNC ล้มเหลว โปรดตรวจสอบการเชื่อมต่อและการตั้งค่า PLC", "Komunikasi VNC gagal. Periksa koneksi dan pengaturan PLC."}, // ProtocolFailed
++    {"Otvorite spremljeni PLC iz programa Z-Passage.", "Open a saved PLC from Z-Passage.", "Öffnen Sie eine gespeicherte SPS über Z-Passage.", "Ouvrez un automate enregistré depuis Z-Passage.", "Abra un PLC guardado desde Z-Passage.", "Abra um PLC guardado a partir do Z-Passage.", "Otwórz zapisany PLC w Z-Passage.", "Odprite shranjeni PLC iz programa Z-Passage.", "Apri un PLC salvato da Z-Passage.", "Otevřete uložený PLC ze Z-Passage.", "Z-Passage üzerinden kayıtlı bir PLC açın.", "Откройте сохранённый ПЛК из Z-Passage.", "Open een opgeslagen PLC vanuit Z-Passage.", "Nyisson meg egy mentett PLC-t a Z-Passage alkalmazásból.", "请从 Z-Passage 打开已保存的 PLC。", "請從 Z-Passage 開啟已儲存的 PLC。", "Z-Passage から保存済みの PLC を開いてください。", "Z-Passage에서 저장된 PLC를 여세요.", "יש לפתוח PLC שמור מתוך Z-Passage.", "افتح PLC محفوظًا من Z-Passage.", "Z-Passage से सहेजा गया PLC खोलें।", "Mở PLC đã lưu từ Z-Passage.", "เปิด PLC ที่บันทึกไว้จาก Z-Passage", "Buka PLC yang tersimpan dari Z-Passage."}, // OpenSavedPlc
+   };
+   unsigned i=1; for(unsigned n=0;n<sizeof(codes)/sizeof(codes[0]);++n) if(lang==codes[n]) {i=n; break;}
+   return labels[static_cast<unsigned>(key)][i];
+--- a/vncviewer/vncviewer.cxx
++++ b/vncviewer/vncviewer.cxx
+@@ -1072,8 +1072,8 @@
+   // load a legacy default, open the upstream server dialog, or listen for peers.
+   if (!plcPersistentWindow || listenMode || vncServerName[0] == '\0' ||
+       plcProfileId.getValueStr().empty()) {
+-    MessageBoxW(nullptr, L"Open a saved PLC from Z-Passage.",
+-                L"Z-Passage HMI", MB_OK | MB_ICONINFORMATION);
++    plc::nativeMessage(nullptr, "Z-Passage HMI",
++        plc::connectionText(plcLanguage.getValueStr(),plc::ConnectionText::OpenSavedPlc), MB_OK | MB_ICONINFORMATION);
+     return 1;
+   }
+ #else

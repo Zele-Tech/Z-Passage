@@ -1,0 +1,358 @@
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -70,6 +70,7 @@
+ #include "PlcMenuText.h"
+ #include "PlcNativeDialog.h"
+ #include "PlcToolbarPolicy.h"
++#include "PlcWindowAppearance.h"
+ #include <windowsx.h>
+ #endif
+ 
+@@ -263,29 +264,78 @@
+ }
+ #endif
+ 
++#ifdef WIN32
++namespace {
++static bool plcDarkTheme();
++}
++static bool plcHighContrast() {
++  HIGHCONTRASTW settings={};
++  settings.cbSize=sizeof(settings);
++  return SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(settings),&settings,0) &&
++         (settings.dwFlags&HCF_HIGHCONTRASTON);
++}
++static plc::RetryRgb retryWinColor(COLORREF color) {
++  return {GetRValue(color),GetGValue(color),GetBValue(color)};
++}
++#endif
++static Fl_Color retryFlColor(plc::RetryRgb color) {
++  return fl_rgb_color(color.r,color.g,color.b);
++}
++struct ReconnectColors {
++  plc::RetryRgb background, foreground, muted, track, accent;
++  bool highContrast;
++};
++
++static ReconnectColors reconnectColors() {
++#ifdef WIN32
++  if (plcHighContrast())
++    return {retryWinColor(GetSysColor(COLOR_WINDOW)),retryWinColor(GetSysColor(COLOR_WINDOWTEXT)),
++            retryWinColor(GetSysColor(COLOR_WINDOWTEXT)),retryWinColor(GetSysColor(COLOR_GRAYTEXT)),
++            retryWinColor(GetSysColor(COLOR_HIGHLIGHT)),true};
++  auto accent=retryWinColor(plc::appearanceAccent());
++  if (!plcDarkTheme())
++    return {{249,249,249},{26,26,26},{75,75,75},{214,214,214},accent,false};
++  return {{32,32,32},{245,245,245},{183,183,183},{65,65,65},accent,false};
++#else
++  return {{32,32,32},{245,245,245},{183,183,183},{65,65,65},{59,130,246},false};
++#endif
++}
++
+ // Keep FLTK's native keyboard, pointer, callback and focus handling. Only
+ // replace its legacy dotted focus drawing. The buffer stays private to this UI.
+ class PlcReconnectButton : public Fl_Button {
+ public:
+   PlcReconnectButton(bool primary) : Fl_Button(0,0,1,1), primary(primary) {}
++  ~PlcReconnectButton() override { Fl::remove_timeout(animate,this); }
+ protected:
+   void draw() override {
+     const bool focused=Fl::focus()==this && Fl::visible_focus();
+-    const plc::RetryRgb bg={24,30,36};
+-    const plc::RetryRgb fill=value() ? plc::RetryRgb{35,84,77} :
+-      primary ? (hovered ? plc::RetryRgb{43,128,113} : plc::RetryRgb{29,104,92}) :
+-      (hovered ? plc::RetryRgb{62,75,80} : plc::RetryRgb{48,59,64});
+-    const plc::RetryRgb border=focused ? plc::RetryRgb{137,219,202} :
+-      primary ? plc::RetryRgb{77,169,150} : plc::RetryRgb{74,87,92};
++    const auto colors=reconnectColors();
++    const auto bg=colors.background;
++    const auto base=primary ? colors.accent : plc::retryBlend(bg,colors.foreground,1,12);
++    const auto fill=colors.highContrast ? (value()||hovered||primary ? colors.accent : bg) :
++      plc::retryBlend(base,colors.accent,value()?6:hoverFrame,6);
++    const auto border=focused ? colors.foreground :
++      (primary || hovered ? colors.accent : plc::retryBlend(bg,colors.foreground,1,4));
+     auto pixels=plc::retryButtonFace(w(),h(),bg,fill,border,focused);
+     if(!pixels.empty()) fl_draw_image(pixels.data(),x(),y(),w(),h(),3);
+-    else { fl_color(fl_rgb_color(fill.r,fill.g,fill.b)); fl_rectf(x(),y(),w(),h()); }
++    else { fl_color(retryFlColor(fill)); fl_rectf(x(),y(),w(),h()); }
++#ifdef WIN32
++    if (colors.highContrast)
++      labelcolor(retryFlColor(retryWinColor(GetSysColor(value()||hovered||primary ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT))));
++    else
++      labelcolor(retryFlColor(retryWinColor(plc::appearanceAccentText(RGB(fill.r,fill.g,fill.b)))));
++#else
++    labelcolor(retryFlColor(colors.foreground));
++#endif
+     draw_label(x(),y(),w(),h());
+   }
+   int handle(int event) override {
+     if(event==FL_ENTER || event==FL_LEAVE) {
+       hovered=event==FL_ENTER;
+       Fl_Button::handle(event);
++      Fl::remove_timeout(animate,this);
++      Fl::add_timeout(0.016,animate,this);
+       redraw();
+       return 1;
+     }
+@@ -294,7 +344,16 @@
+     return handled;
+   }
+ private:
++  static void animate(void* data) {
++    auto* button=static_cast<PlcReconnectButton*>(data);
++    const int target=button->hovered?6:0;
++    if (button->hoverFrame==target) return;
++    button->hoverFrame+=button->hovered?1:-1;
++    button->redraw();
++    if (button->hoverFrame!=target) Fl::repeat_timeout(0.016,animate,button);
++  }
+   bool primary, hovered=false;
++  int hoverFrame=0;
+ };
+ 
+ DesktopWindow::DesktopWindow(int w, int h, CConn* cc_,
+@@ -844,12 +903,7 @@
+   return reinterpret_cast<ToolbarState*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+ }
+ static HWND toolbarFor(HWND parent) { return GetDlgItem(parent,plcToolbarId); }
+-static bool plcDarkTheme() {
+-  const auto theme=plcWindowTheme.getValueStr();
+-  DWORD light=1,size=sizeof(light);
+-  if (theme=="system") RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size);
+-  return theme=="dark" || (theme=="system" && light==0);
+-}
++static bool plcDarkTheme() { return plc::darkAppearance(plcWindowTheme.getValueStr()); }
+ static int toolbarDpi(HWND hwnd) {
+   using GetDpi=UINT(WINAPI*)(HWND);
+   static auto fn=reinterpret_cast<GetDpi>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"GetDpiForWindow"));
+@@ -914,39 +968,6 @@
+   if (t->policy.visible) t->owner->updatePlcMenu();
+   if (!was&&t->policy.visible) InvalidateRect(hwnd,nullptr,FALSE);
+ }
+-static COLORREF plcToolbarAccent() {
+-  wchar_t local[MAX_PATH];
+-  DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+-  if (length && length < MAX_PATH) {
+-    std::wstring path = std::wstring(local) + L"\\Zele-Tech\\Z-Passage\\accent-v1.txt";
+-    if (FILE* file = _wfopen(path.c_str(), L"rb")) {
+-      char value[7] = {};
+-      size_t count = fread(value, 1, sizeof(value), file);
+-      fclose(file);
+-      if (count == 6 && strspn(value, "0123456789abcdefABCDEF") == 6) {
+-        unsigned long rgb = strtoul(value, nullptr, 16);
+-        return RGB((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+-      }
+-    }
+-  }
+-  DWORD argb = 0;
+-  BOOL opaque = FALSE;
+-  if (SUCCEEDED(DwmGetColorizationColor(&argb, &opaque)))
+-    return RGB((argb >> 16) & 255, (argb >> 8) & 255, argb & 255);
+-  return GetSysColor(COLOR_HIGHLIGHT);
+-}
+-
+-static COLORREF plcToolbarAccentText(COLORREF color) {
+-  auto linear = [](BYTE component) {
+-    double value = component / 255.0;
+-    return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+-  };
+-  double luminance = 0.2126 * linear(GetRValue(color)) +
+-                     0.7152 * linear(GetGValue(color)) +
+-                     0.0722 * linear(GetBValue(color));
+-  return luminance >= 0.1791287847 ? RGB(0,0,0) : RGB(255,255,255);
+-}
+-
+ static void paintToolbar(HWND hwnd, ToolbarState* t) {
+   PAINTSTRUCT ps={}; HDC dc=BeginPaint(hwnd,&ps); RECT r={}; GetClientRect(hwnd,&r);
+   COLORREF bg=t->dark?RGB(33,40,44):RGB(245,247,248), fg=t->dark?RGB(239,244,245):RGB(30,38,42);
+@@ -969,8 +990,8 @@
+         fill = GetSysColor(COLOR_HIGHLIGHT);
+         text = GetSysColor(COLOR_HIGHLIGHTTEXT);
+       } else if (hovered) {
+-        fill = plcToolbarAccent();
+-        text = plcToolbarAccentText(fill);
++        fill = plc::appearanceAccent();
++        text = plc::appearanceAccentText(fill);
+       } else {
+         fill = t->dark ? RGB(25,88,80) : RGB(199,232,225);
+       }
+@@ -1235,8 +1256,11 @@
+ 
+ void DesktopWindow::drawDisconnected()
+ {
+-  fl_rectf(0, 0, w(), h(), 24, 30, 36);
+-  fl_color(FL_WHITE);
++  const auto colors=reconnectColors();
++  fl_color(retryFlColor(colors.background));
++  fl_rectf(0, 0, w(), h());
++  const auto foreground=retryFlColor(colors.foreground);
++  fl_color(foreground);
+   fl_font(FL_HELVETICA, 16);
+   if (retryView) {
+     using RT=plc::RetryText;
+@@ -1252,7 +1276,7 @@
+       fl_color(color); fl_font(bold ? FL_HELVETICA_BOLD : FL_HELVETICA,size);
+       fl_draw(s.c_str(),8,y,std::max(1,w()-16),height,FL_ALIGN_CENTER|FL_ALIGN_WRAP);
+     };
+-    const auto muted=fl_rgb_color(180,190,194);
++    const auto muted=retryFlColor(colors.muted);
+     if (titleY>=40 && retryView>=2) {
+       const int x=w()/2, y=titleY-22;
+       fl_line_style(FL_SOLID,2);
+@@ -1266,17 +1290,17 @@
+       }
+       fl_line_style(0);
+     }
+-    line(text(retryView==4 ? RT::Stopped : retryView==3 ? RT::Paused : retryView==2 ? RT::Lost : RT::Connecting),titleY,44,w()<400?18:26,FL_WHITE,true);
++    line(text(retryView==4 ? RT::Stopped : retryView==3 ? RT::Paused : retryView==2 ? RT::Lost : RT::Connecting),titleY,44,w()<400?18:26,foreground,true);
+     if (retryView==1) {
+       std::string target=plcProfileName.getValueStr();
+       if(!target.empty()) target += "  ·  ";
+       target += plcTargetName;
+       line(target,countY,28,14,muted);
+-      line(plc::connectionText(lang,plc::stageText(connectionStage)),cy-32,32,15,FL_WHITE);
++      line(plc::connectionText(lang,plc::stageText(connectionStage)),cy-32,32,15,foreground);
+       const int width=std::min(240,std::max(12,w()-32)), gap=4;
+       const int seg=std::max(1,(width-2*gap)/3), start=(w()-(3*seg+2*gap))/2;
+       for(int n=1;n<=3;++n) {
+-        fl_color(n<=connectionStage ? fl_rgb_color(77,169,150) : fl_rgb_color(57,70,75));
++        fl_color(retryFlColor(n<=connectionStage ? colors.accent : colors.track));
+         fl_rectf(start+(n-1)*(seg+gap),cy+8,seg,6);
+       }
+     } else if (retryAttempt>0 || retryView==4) {
+@@ -1291,9 +1315,9 @@
+       // Subpixel coverage keeps the 10% ring width and removes GDI pie jaggies.
+       const int ringWidth=std::max(2,diameter/10);
+       auto pixels=plc::retryRing(diameter,ringWidth,retryFraction,
+-                                 {24,30,36},{57,70,75},{77,169,150});
++                                 colors.background,colors.track,colors.accent);
+       if(!pixels.empty()) fl_draw_image(pixels.data(),x,y,diameter,diameter,3);
+-      line(std::to_string(retrySecondsLeft),y+diameter/4,diameter/2,std::max(12,diameter/3),FL_WHITE,true);
++      line(std::to_string(retrySecondsLeft),y+diameter/4,diameter/2,std::max(12,diameter/3),foreground,true);
+       line(text(RT::Seconds),y+diameter*2/3,diameter/4,13,muted);
+       line(text(RT::Next),cy+diameter/2+4,30,14,muted);
+     } else if (retryView==4) {
+diff --git a/vncviewer/PlcAuthDialog.h b/vncviewer/PlcAuthDialog.h
+--- a/vncviewer/PlcAuthDialog.h
++++ b/vncviewer/PlcAuthDialog.h
+@@ -11,28 +11,25 @@
+ #include <FL/Fl_Button.H>
+ #include "PlcAuthText.h"
+ #include "PlcAuthWin.h"
++#include "PlcWindowAppearance.h"
+ #include "vncviewer.h"
+ #include <rfb/Exception.h>
+ namespace plc {
+-inline bool authDark() {
+-  DWORD light=1, size=sizeof(light);
+-  RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size);
+-  auto theme=plcWindowTheme.getValueStr();
+-  return theme=="dark" || (theme=="system" && light==0);
+-}
+ inline Fl_Color authColor(COLORREF color) { return fl_rgb_color(GetRValue(color),GetGValue(color),GetBValue(color)); }
+ inline bool promptPassword(bool secure, std::string* user, std::string& password, bool allowSave, bool editing=false) {
+   auto lang=plcLanguage.getValueStr();
+   auto t=[&](AuthText key){ return authText(lang,key); };
+-  const bool dark=authDark();
++  const bool dark=darkAppearance(plcWindowTheme.getValueStr());
+   HIGHCONTRASTW hc={}; hc.cbSize=sizeof(hc);
+   const bool high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0) && (hc.dwFlags&HCF_HIGHCONTRASTON);
+-  const Fl_Color bg=high?authColor(GetSysColor(COLOR_WINDOW)):dark?fl_rgb_color(24,30,36):fl_rgb_color(248,249,250);
++  const Fl_Color bg=high?authColor(GetSysColor(COLOR_WINDOW)):dark?fl_rgb_color(32,32,32):fl_rgb_color(249,249,249);
+   const Fl_Color fg=high?authColor(GetSysColor(COLOR_WINDOWTEXT)):dark?FL_WHITE:fl_rgb_color(25,30,34);
+   const Fl_Color field=high?bg:dark?fl_rgb_color(45,54,60):FL_WHITE;
+   const Fl_Color button=high?authColor(GetSysColor(COLOR_BTNFACE)):dark?fl_rgb_color(48,59,64):fl_rgb_color(229,233,235);
+   const Fl_Color buttonText=high?authColor(GetSysColor(COLOR_BTNTEXT)):fg;
+-  const Fl_Color accent=high?button:dark?fl_rgb_color(29,104,92):fl_rgb_color(193,231,223);
++  const auto accentColor=high?GetSysColor(COLOR_HIGHLIGHT):appearanceAccent();
++  const Fl_Color accent=authColor(accentColor);
++  const Fl_Color accentText=authColor(high?GetSysColor(COLOR_HIGHLIGHTTEXT):appearanceAccentText(accentColor));
+   Fl_Window win(530,user?365:315,"Z-Passage");
+   win.color(bg); win.set_modal();
+   Fl_Box title(24,16,482,32,t(editing?AuthText::Edit:AuthText::Title)); title.align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE); title.labelsize(22); title.labelfont(FL_HELVETICA_BOLD); title.labelcolor(fg);
+@@ -50,7 +47,7 @@
+   if(!allowSave && !user) save.deactivate();
+   bool accepted=false;
+   Fl_Button cancel(24,win.h()-52,235,34,t(AuthText::Cancel)); cancel.box(FL_FLAT_BOX); cancel.color(button); cancel.labelcolor(buttonText); cancel.shortcut(FL_Escape);
+-  Fl_Return_Button connect(271,win.h()-52,235,34,t(AuthText::Connect)); connect.box(FL_FLAT_BOX); connect.color(accent); connect.labelcolor(buttonText);
++  Fl_Return_Button connect(271,win.h()-52,235,34,t(AuthText::Connect)); connect.box(FL_FLAT_BOX); connect.color(accent); connect.labelcolor(accentText);
+   cancel.callback([](Fl_Widget* w,void*){ w->window()->hide(); });
+   win.callback([](Fl_Widget* w,void*){ w->hide(); });
+   connect.callback([](Fl_Widget* w,void* p){ *static_cast<bool*>(p)=true; w->window()->hide(); },&accepted);
+diff --git a/vncviewer/PlcWindowAppearance.h b/vncviewer/PlcWindowAppearance.h
+new file mode 100644
+--- /dev/null
++++ b/vncviewer/PlcWindowAppearance.h
+@@ -0,0 +1,71 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++#ifdef WIN32
++#include <windows.h>
++#include <dwmapi.h>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++
++namespace plc {
++inline std::string appearanceValue(const wchar_t* name) {
++  wchar_t local[MAX_PATH];
++  DWORD length=GetEnvironmentVariableW(L"LOCALAPPDATA",local,MAX_PATH);
++  if(!length || length>=MAX_PATH) return {};
++  auto path=std::wstring(local)+L"\\Zele-Tech\\Z-Passage\\"+name;
++  FILE* file=_wfopen(path.c_str(),L"rb");
++  if(!file) return {};
++  char value[8]={};
++  const auto count=fread(value,1,sizeof(value)-1,file);
++  fclose(file);
++  return count<sizeof(value)-1 ? std::string(value,count) : std::string();
++}
++
++inline bool darkAppearance(const std::string& fallback) {
++  static ULONGLONG lastRead=0;
++  static std::string savedTheme;
++  const auto now=GetTickCount64();
++  if (!lastRead || now-lastRead>=500) {
++    lastRead=now;
++    savedTheme=appearanceValue(L"theme-v1.txt");
++  }
++  const auto& theme=(savedTheme=="dark"||savedTheme=="light"||savedTheme=="system") ? savedTheme : fallback;
++  DWORD light=1,size=sizeof(light);
++  if (theme=="system")
++    RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size);
++  return theme=="dark" || (theme=="system" && light==0);
++}
++
++inline COLORREF appearanceAccent() {
++  static ULONGLONG lastRead=0;
++  static std::string savedAccent;
++  const auto now=GetTickCount64();
++  if (!lastRead || now-lastRead>=500) {
++    lastRead=now;
++    savedAccent=appearanceValue(L"accent-v1.txt");
++  }
++  if(savedAccent.size()==6 && savedAccent.find_first_not_of("0123456789abcdefABCDEF")==std::string::npos) {
++    unsigned long rgb=std::strtoul(savedAccent.c_str(),nullptr,16);
++    return RGB((rgb>>16)&255,(rgb>>8)&255,rgb&255);
++  }
++  DWORD color=0;
++  BOOL opaque=FALSE;
++  if(SUCCEEDED(DwmGetColorizationColor(&color,&opaque)))
++    return RGB((color>>16)&255,(color>>8)&255,color&255);
++  return GetSysColor(COLOR_HIGHLIGHT);
++}
++
++inline COLORREF appearanceAccentText(COLORREF color) {
++  auto linear=[](BYTE component) {
++    const double value=component/255.0;
++    return value<=0.04045 ? value/12.92 : std::pow((value+0.055)/1.055,2.4);
++  };
++  const double luminance=0.2126*linear(GetRValue(color))+
++                         0.7152*linear(GetGValue(color))+
++                         0.0722*linear(GetBValue(color));
++  return luminance>=0.1791287847 ? RGB(0,0,0) : RGB(255,255,255);
++}
++}
++#endif

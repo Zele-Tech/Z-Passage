@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><DefineConstants>$(DefineConstants);PLC_CONTRACT_TESTS</DefineConstants></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../ZPassage/AppearancePreferences.cs" Link="AppearancePreferences.cs" />
+    <Compile Include="../ZPassage/ViewerPreferences.cs" Link="ViewerPreferences.cs" />
+    <Compile Include="../ZPassage/StartupSettings.cs" Link="StartupSettings.cs" />
+    <Compile Include="../ZPassage/UpdateRelease.cs" Link="UpdateRelease.cs" />
+    <Compile Include="../ZPassage/UpdateDownload.cs" Link="UpdateDownload.cs" />
+    <Compile Include="../ZPassage/UiLanguage.cs" Link="UiLanguage.cs" />
+    <Compile Include="../ZPassage/UserFacingError.cs" Link="UserFacingError.cs" />
+    <Compile Include="../ZPassage/ProfileStore.cs" Link="ProfileStore.cs" />
+    <Compile Include="../ZPassage/GoogleSyncContract.cs" Link="GoogleSyncContract.cs" />
+    <Compile Include="../ZPassage/GoogleConfigRetention.cs" Link="GoogleConfigRetention.cs" />
+    <Compile Include="../ZPassage/GoogleConfigGraph.cs" Link="GoogleConfigGraph.cs" />
+    <Compile Include="../ZPassage/GoogleConfigCommit.cs" Link="GoogleConfigCommit.cs" />
+    <Compile Include="../ZPassage/GoogleBranchMerge.cs" Link="GoogleBranchMerge.cs" />
+    <Compile Include="../ZPassage/GoogleReviewPresentation.cs" Link="GoogleReviewPresentation.cs" />
+    <Compile Include="../ZPassage/GoogleSyncCoordinator.cs" Link="GoogleSyncCoordinator.cs" />
+    <Compile Include="../ZPassage/GoogleSyncFinalization.cs" Link="GoogleSyncFinalization.cs" />
+    <Compile Include="../ZPassage/GoogleSyncState.cs" Link="GoogleSyncState.cs" />
+    <Compile Include="../ZPassage/GoogleSyncMerge.cs" Link="GoogleSyncMerge.cs" />
+    <Compile Include="../ZPassage/GoogleDriveTransport.cs" Link="GoogleDriveTransport.cs" />
+    <Compile Include="../ZPassage/GoogleDrivePreviewVersions.cs" Link="GoogleDrivePreviewVersions.cs" />
+    <Compile Include="../ZPassage/GoogleOAuth.cs" Link="GoogleOAuth.cs" />
+    <Compile Include="../ZPassage/GoogleDrivePasswords.cs" Link="GoogleDrivePasswords.cs" />
+    <Compile Include="../ZPassage/GooglePasswordKey.cs" Link="GooglePasswordKey.cs" />
+    <Compile Include="../ZPassage/GooglePasswordSync.cs" Link="GooglePasswordSync.cs" />
+    <Compile Include="../ZPassage/GoogleAccountPresentation.cs" Link="GoogleAccountPresentation.cs" />
+    <Compile Include="../ZPassage/GooglePreviewContract.cs" Link="GooglePreviewContract.cs" />
+    <Compile Include="../ZPassage/GooglePreviewSyncCoordinator.cs" Link="GooglePreviewSyncCoordinator.cs" />
+    <Compile Include="../ZPassage/GooglePreviewAutomatic.cs" Link="GooglePreviewAutomatic.cs" />
+    <Compile Include="../ZPassage/GooglePreviewObservation.cs" Link="GooglePreviewObservation.cs" />
+    <Compile Include="../ZPassage/GoogleOperationLease.cs" Link="GoogleOperationLease.cs" />
+    <Compile Include="../ZPassage/GooglePreviewJournal.cs" Link="GooglePreviewJournal.cs" />
+    <Compile Include="../ZPassage/GooglePreviewErase.cs" Link="GooglePreviewErase.cs" />
+    <Compile Include="../ZPassage/EncryptedTransfer.cs" Link="EncryptedTransfer.cs" />
+    <Compile Include="../ZPassage/LaunchContract.cs" Link="LaunchContract.cs" />
+    <Compile Include="../ZPassage/InstallationGate.cs" Link="InstallationGate.cs" />
+    <Compile Include="../ZPassage/SessionSignals.cs" Link="SessionSignals.cs" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../ZPassage/Assets/Z-Passage.png" LogicalName="ZPassage.OAuthLogo.png" />
+    <Compile Include="../ZPassage/GoogleOAuthPage.cs" Link="GoogleOAuthPage.cs" />
+  </ItemGroup>
+</Project>

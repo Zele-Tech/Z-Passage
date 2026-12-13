@@ -1,0 +1,116 @@
+diff --git a/vncviewer/CMakeLists.txt b/vncviewer/CMakeLists.txt
+index e097259..30dc3d2 100644
+--- a/vncviewer/CMakeLists.txt
++++ b/vncviewer/CMakeLists.txt
+@@ -62,7 +62,7 @@ target_include_directories(vncviewer SYSTEM PRIVATE ${ZLIB_INCLUDE_DIRS})
+ target_link_libraries(vncviewer ${FLTK_LIBRARIES} ${Intl_LIBRARIES})
+ 
+ if(WIN32)
+-  target_link_libraries(vncviewer msimg32)
++  target_link_libraries(vncviewer msimg32 crypt32)
+ elseif(APPLE)
+   target_link_libraries(vncviewer "-framework Cocoa")
+   target_link_libraries(vncviewer "-framework Carbon")
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+index 76f0e1a..a5d0a40 100644
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -399,6 +399,10 @@ void DesktopWindow::updateCaption()
+   // a format marker which won't take up space
+   maxNameSize = maxLen - strlen(labelFormat) + 2;
+ 
++  if (plcPersistentWindow && !plcProfileName.getValueStr().empty()) {
++    copy_label((plcProfileName.getValueStr() + " - Z-Passage").c_str());
++    return;
++  }
+   if (!cc) {
+     copy_label((std::string(vncServerName) + " - Z-Passage").c_str());
+     return;
+diff --git a/vncviewer/UserDialog.cxx b/vncviewer/UserDialog.cxx
+index 9b7c0b9..51b997f 100644
+--- a/vncviewer/UserDialog.cxx
++++ b/vncviewer/UserDialog.cxx
+@@ -24,6 +24,13 @@
+ #include <errno.h>
+ #include <stdio.h>
+ #include <string.h>
++#include <stdexcept>
++#include <vector>
++#ifdef _WIN32
++#include <windows.h>
++#include <wincrypt.h>
++#include <FL/fl_utf8.h>
++#endif
+ 
+ #include <FL/Fl.H>
+ #include <FL/fl_ask.H>
+@@ -96,6 +103,39 @@ void UserDialog::getUserPasswd(bool secure_, std::string* user,
+   const char *passwordFileName(passwordFile);
+ 
+   assert(password);
++#ifdef _WIN32
++  // PLC manager supplies only a path to a current-user DPAPI ciphertext.
++  // Never fall back to environment credentials if that configured file fails.
++  if (plcPersistentWindow && !plcProtectedPasswordPath.getValueStr().empty()) {
++    if (user)
++      throw std::runtime_error("Saved PLC password does not include a username");
++    FILE* fp = fl_fopen(plcProtectedPasswordPath.getValueStr().c_str(), "rb");
++    if (!fp)
++      throw std::runtime_error("Cannot open protected PLC credential");
++    std::vector<unsigned char> cipher(65537);
++    size_t size = fread(cipher.data(), 1, cipher.size(), fp);
++    bool valid = !ferror(fp) && size > 0 && size <= 65536;
++    fclose(fp);
++    if (!valid)
++      throw std::runtime_error("Invalid protected PLC credential");
++    DATA_BLOB in = {static_cast<DWORD>(size), cipher.data()};
++    DATA_BLOB out = {};
++    if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr,
++                            CRYPTPROTECT_UI_FORBIDDEN, &out))
++      throw std::runtime_error("Cannot unlock saved PLC password for this Windows user");
++    try {
++      if (!out.pbData || out.cbData == 0 || out.cbData > 4096)
++        throw std::runtime_error("Invalid PLC password length");
++      password->assign(reinterpret_cast<const char*>(out.pbData), out.cbData);
++    } catch (...) {
++      if (out.pbData) { SecureZeroMemory(out.pbData, out.cbData); LocalFree(out.pbData); }
++      throw;
++    }
++    SecureZeroMemory(out.pbData, out.cbData);
++    LocalFree(out.pbData);
++    return;
++  }
++#endif
+   char *envUsername = getenv("VNC_USERNAME");
+   char *envPassword = getenv("VNC_PASSWORD");
+ 
+diff --git a/vncviewer/parameters.cxx b/vncviewer/parameters.cxx
+index 422e4a5..79dde7d 100644
+--- a/vncviewer/parameters.cxx
++++ b/vncviewer/parameters.cxx
+@@ -98,6 +98,12 @@ core::BoolParameter
+ core::StringParameter
+   plcPreviewPath("PLCPreviewPath", "Local PNG preview destination for PLC sessions", "");
+ 
++core::StringParameter
++  plcProtectedPasswordPath("PLCProtectedPasswordPath", "Current-user DPAPI credential file", "");
++
++core::StringParameter
++  plcProfileName("PLCProfileName", "Saved PLC profile name", "");
++
+ core::StringParameter
+   passwordFile("PasswordFile",
+                "Password file for VNC authentication",
+diff --git a/vncviewer/parameters.h b/vncviewer/parameters.h
+index 2f65fb3..fe8917d 100644
+--- a/vncviewer/parameters.h
++++ b/vncviewer/parameters.h
+@@ -79,6 +79,8 @@ extern core::BoolParameter alertOnFatalError;
+ extern core::BoolParameter reconnectOnError;
+ extern core::BoolParameter plcPersistentWindow;
+ extern core::StringParameter plcPreviewPath;
++extern core::StringParameter plcProtectedPasswordPath;
++extern core::StringParameter plcProfileName;
+ 
+ #ifndef WIN32
+ extern core::StringParameter via;

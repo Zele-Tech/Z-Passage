@@ -1,0 +1,9 @@
+# Google synchronization
+
+Google sign-in is optional. The Windows client uses a Desktop OAuth client, a system browser with PKCE and a local loopback redirect. It requests OpenID/email/profile and the Google Drive `drive.appdata` scope, not general access to Drive files. Profile and supported setting synchronization requires account consent; password and HMI preview sharing require the applicable consent. No repeated approval is needed for routine synchronization.
+
+Distributors or forks should create or use an authorized Desktop OAuth client in a Google Cloud project with Drive API enabled, configure consent/branding and comply with Google API Services User Data Policy. Keep the production OAuth configuration out of public source and place the authorized desktop JSON at `credentials/google-oauth.production.json` for the build. Never publish refresh tokens, service-account credentials or server secrets. The official password service accepts the configured Google Desktop client; independent forks must configure their own key service and corresponding application endpoint if needed. See the [key service instructions](../tools/password-key-service/README.md).
+
+The verified account-specific encryption key is derived by the service and stored securely locally. Do not change the root key or derivation namespace for an existing deployment without a compatible migration. Password ciphertext is stored in the user's private Drive application-data folder; the service is not zero-knowledge. Disconnecting does not automatically erase previously synced data. See the project's privacy information for deletion and authorization controls.
+
+Before release, test fresh sign-in, profile edits/deletions, encrypted password synchronization on two authorized test computers, offline recovery, account switching and revoked access. Use synthetic PLC profiles only.

@@ -1,0 +1,380 @@
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+index fab50fe..63cb5f3 100644
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -64,6 +64,8 @@
+ #include <dwmapi.h>
+ #include <shellapi.h>
+ #include "PlcMenuText.h"
++#include "PlcToolbarPolicy.h"
++#include <windowsx.h>
+ #endif
+ 
+ #ifdef __APPLE__
+@@ -760,96 +762,204 @@ namespace {
+ constexpr UINT_PTR plcMenuSubclass = 0x5a56;
+ enum PlcMenuCommand : unsigned { PlcFit=0x7101, PlcFullscreen, PlcRefresh, PlcInfo, PlcManager, PlcClose };
+ static bool isPlcMenuCommand(unsigned command) { return command>=PlcFit && command<=PlcClose; }
+-static HMENU makePlcMenu(bool popup) {
+-  const auto& text=plc::menuText(plcLanguage.getValueStr());
+-  HMENU root=popup?CreatePopupMenu():CreateMenu();
+-  if (!root) return nullptr;
+-  if (popup) {
+-    AppendMenuW(root,MF_STRING,PlcFit,text.fit);
+-    AppendMenuW(root,MF_STRING,PlcFullscreen,text.fullscreen);
+-    AppendMenuW(root,MF_SEPARATOR,0,nullptr);
+-    AppendMenuW(root,MF_STRING,PlcRefresh,text.refresh);
+-    AppendMenuW(root,MF_STRING,PlcInfo,text.info);
+-    AppendMenuW(root,MF_STRING,PlcManager,text.manager);
+-    AppendMenuW(root,MF_SEPARATOR,0,nullptr);
+-    AppendMenuW(root,MF_STRING,PlcClose,text.close);
+-  } else {
+-    HMENU view=CreatePopupMenu(), connection=CreatePopupMenu(), settings=CreatePopupMenu();
+-    if (!view || !connection || !settings) {
+-      if (view) DestroyMenu(view);
+-      if (connection) DestroyMenu(connection);
+-      if (settings) DestroyMenu(settings);
+-      DestroyMenu(root); return nullptr;
++// A real child HWND overlays the HMI client area; never resize the remote viewport.
++constexpr int plcToolbarId=0x5a57;
++constexpr UINT_PTR plcToolbarTimer=1;
++constexpr int toolbarCount=7;
++struct ToolbarState {
++  DesktopWindow* owner;
++  plc::ToolbarPolicy policy;
++  HWND tips=nullptr;
++  int width=0, height=0, down=-1, hover=-1;
++  bool ready=false, fullscreen=false, fit=false, dark=true;
++  explicit ToolbarState(DesktopWindow* window):owner(window) {}
++};
++static ToolbarState* toolbarState(HWND hwnd) {
++  return reinterpret_cast<ToolbarState*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
++}
++static HWND toolbarFor(HWND parent) { return GetDlgItem(parent,plcToolbarId); }
++static bool plcDarkTheme() {
++  const auto theme=plcWindowTheme.getValueStr();
++  DWORD light=1,size=sizeof(light);
++  if (theme=="system") RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size);
++  return theme=="dark" || (theme=="system" && light==0);
++}
++static int toolbarDpi(HWND hwnd) {
++  using GetDpi=UINT(WINAPI*)(HWND);
++  static auto fn=reinterpret_cast<GetDpi>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"GetDpiForWindow"));
++  return fn?int(fn(hwnd)):96;
++}
++static bool mouseButtonsDown() {
++  return (GetAsyncKeyState(VK_LBUTTON)&0x8000)||(GetAsyncKeyState(VK_RBUTTON)&0x8000)||
++         (GetAsyncKeyState(VK_MBUTTON)&0x8000)||(GetAsyncKeyState(VK_XBUTTON1)&0x8000)||(GetAsyncKeyState(VK_XBUTTON2)&0x8000);
++}
++static RECT toolRect(int i,int width,int height) { return RECT{i*width/toolbarCount,0,(i+1)*width/toolbarCount,height}; }
++static int toolAt(HWND hwnd, LPARAM lp) {
++  RECT r={}; GetClientRect(hwnd,&r);
++  POINT pt={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
++  if (!PtInRect(&r,pt) || r.right<=0) return -1;
++  return std::min(toolbarCount-1,int(((pt.x+1)*toolbarCount-1)/r.right));
++}
++static void updateToolbarTips(HWND hwnd, ToolbarState* t) {
++  if (!t->tips) {
++    t->tips=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,
++                             CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
++    if (!t->tips) return;
++    const auto& labels=plc::menuText(plcLanguage.getValueStr());
++    const wchar_t* names[]={labels.fit,labels.fullscreen,labels.refresh,labels.info,labels.manager,labels.pin,labels.close};
++    for (int i=0;i<toolbarCount;++i) {
++      TOOLINFOW ti={}; ti.cbSize=sizeof(ti); ti.uFlags=TTF_SUBCLASS; ti.hwnd=hwnd; ti.uId=i+1;
++      ti.rect=toolRect(i,t->width,t->height); ti.lpszText=const_cast<wchar_t*>(names[i]);
++      SendMessageW(t->tips,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&ti));
+     }
+-    AppendMenuW(view,MF_STRING,PlcFit,text.fit);
+-    AppendMenuW(view,MF_STRING,PlcFullscreen,text.fullscreen);
+-    AppendMenuW(connection,MF_STRING,PlcRefresh,text.refresh);
+-    AppendMenuW(connection,MF_STRING,PlcInfo,text.info);
+-    AppendMenuW(connection,MF_SEPARATOR,0,nullptr);
+-    AppendMenuW(connection,MF_STRING,PlcClose,text.close);
+-    AppendMenuW(settings,MF_STRING,PlcManager,text.manager);
+-    AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(view),text.view);
+-    AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(connection),text.connection);
+-    AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(settings),text.settings);
+-  }
+-  return root;
+-}
+-static void updateMenuState(HMENU menu, bool ready, bool fullscreen) {
+-  if (!menu) return;
+-  // Each leaf owns its command IDs. Update all submenus as well as a flat F8 popup.
+-  for (int i=0;i<GetMenuItemCount(menu);++i) {
+-    HMENU sub=GetSubMenu(menu,i);
+-    if (sub) updateMenuState(sub,ready,fullscreen);
+-  }
+-  CheckMenuItem(menu,PlcFit,MF_BYCOMMAND|(plcFitWindow?MF_CHECKED:MF_UNCHECKED));
+-  CheckMenuItem(menu,PlcFullscreen,MF_BYCOMMAND|(fullscreen?MF_CHECKED:MF_UNCHECKED));
+-  EnableMenuItem(menu,PlcRefresh,MF_BYCOMMAND|(ready?MF_ENABLED:MF_GRAYED));
+-  EnableMenuItem(menu,PlcInfo,MF_BYCOMMAND|(ready?MF_ENABLED:MF_GRAYED));
+-}
+-LRESULT CALLBACK plcWindowSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+-                                    UINT_PTR id, DWORD_PTR data) {
++  } else for (int i=0;i<toolbarCount;++i) {
++    TOOLINFOW ti={}; ti.cbSize=sizeof(ti); ti.hwnd=hwnd; ti.uId=i+1; ti.rect=toolRect(i,t->width,t->height);
++    SendMessageW(t->tips,TTM_NEWTOOLRECTW,0,reinterpret_cast<LPARAM>(&ti));
++  }
++}
++static void placeToolbar(HWND hwnd, ToolbarState* t) {
++  HWND parent=GetParent(hwnd); RECT r={}; GetClientRect(parent,&r);
++  const auto geometry=plc::toolbarGeometry(r.right,r.bottom,toolbarDpi(parent));
++  const int w=geometry.w,h=geometry.h;
++  if (w<=0 || h<=0) { ShowWindow(hwnd,SW_HIDE); return; }
++  const bool changed=w!=t->width || h!=t->height;
++  t->width=w; t->height=h;
++  RECT actual={}; GetWindowRect(hwnd,&actual); POINT pos={actual.left,actual.top}; ScreenToClient(parent,&pos);
++  if(changed || pos.x!=geometry.x || pos.y!=0 || bool(IsWindowVisible(hwnd))!=t->policy.visible)
++    SetWindowPos(hwnd,HWND_TOP,geometry.x,0,w,h,SWP_NOACTIVATE|(t->policy.visible?SWP_SHOWWINDOW:SWP_HIDEWINDOW));
++  if (changed) updateToolbarTips(hwnd,t);
++}
++static void toolbarTick(HWND hwnd, ToolbarState* t) {
++  HWND parent=GetParent(hwnd); RECT client={}; GetClientRect(parent,&client);
++  POINT pt={}; GetCursorPos(&pt); HWND hit=WindowFromPoint(pt); ScreenToClient(parent,&pt);
++  const bool active=IsWindowVisible(parent)&&!IsIconic(parent)&&GetForegroundWindow()==parent;
++  const auto geometry=plc::toolbarGeometry(client.right,client.bottom,toolbarDpi(parent));
++  const int w=geometry.w,left=geometry.x;
++  const bool own=hit==parent || hit==hwnd || IsChild(parent,hit);
++  const bool horizontal=pt.x>=left&&pt.x<left+w;
++  const bool hot=own&&horizontal&&pt.y>=0&&pt.y<MulDiv(5,toolbarDpi(parent),96);
++  const bool inside=own&&horizontal&&pt.y>=0&&pt.y<t->height;
++  bool was=t->policy.visible;
++  const bool buttons=mouseButtonsDown()||GetCapture()==hwnd;
++  t->policy.tick(GetTickCount64(),active,hot,inside,buttons);
++  if (!buttons&&(was!=t->policy.visible || t->policy.visible)) placeToolbar(hwnd,t);
++  if (was&&!t->policy.visible) { t->hover=-1; if(t->tips) SendMessageW(t->tips,TTM_POP,0,0); InvalidateRect(parent,nullptr,FALSE); }
++  if (t->policy.visible) t->owner->updatePlcMenu();
++  if (!was&&t->policy.visible) InvalidateRect(hwnd,nullptr,FALSE);
++}
++static void paintToolbar(HWND hwnd, ToolbarState* t) {
++  PAINTSTRUCT ps={}; HDC dc=BeginPaint(hwnd,&ps); RECT r={}; GetClientRect(hwnd,&r);
++  COLORREF bg=t->dark?RGB(33,40,44):RGB(245,247,248), fg=t->dark?RGB(239,244,245):RGB(30,38,42);
++  HIGHCONTRASTW hc={}; hc.cbSize=sizeof(hc);
++  const bool high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);
++  if (high) { bg=GetSysColor(COLOR_WINDOW); fg=GetSysColor(COLOR_WINDOWTEXT); }
++  HBRUSH brush=CreateSolidBrush(bg); FillRect(dc,&r,brush); DeleteObject(brush);
++  const wchar_t* glyphs[]={L"\ue740",L"\ue744",L"\ue72c",L"\ue946",L"\ue713",L"\ue840",L"\ue711"};
++  HFONT font=CreateFontW(-MulDiv(19,toolbarDpi(hwnd),96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe MDL2 Assets");
++  HGDIOBJ prev=SelectObject(dc,font); SetBkMode(dc,TRANSPARENT);
++  for (int i=0;i<toolbarCount;++i) {
++    RECT cell=toolRect(i,r.right,r.bottom);
++    bool selected=(i==0&&t->fit)||(i==1&&t->fullscreen)||(i==5&&t->policy.pinned);
++    bool disabled=(i==2||i==3)&&!t->ready;
++    if (i==t->hover || selected) {
++      COLORREF fill=high?GetSysColor(COLOR_HIGHLIGHT):(selected?(t->dark?RGB(25,88,80):RGB(199,232,225)):(t->dark?RGB(57,66,70):RGB(225,230,232)));
++      HBRUSH b=CreateSolidBrush(fill); FillRect(dc,&cell,b); DeleteObject(b);
++    }
++    SetTextColor(dc,disabled?GetSysColor(COLOR_GRAYTEXT):((high&&(i==t->hover||selected))?GetSysColor(COLOR_HIGHLIGHTTEXT):fg));
++    DrawTextW(dc,glyphs[i],-1,&cell,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
++  }
++  SelectObject(dc,prev); DeleteObject(font); EndPaint(hwnd,&ps);
++}
++static LRESULT CALLBACK plcToolbarProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
++  if (msg==WM_NCCREATE) {
++    auto* cs=reinterpret_cast<CREATESTRUCTW*>(lp);
++    auto* t=new ToolbarState(static_cast<DesktopWindow*>(cs->lpCreateParams));
++    SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(t)); return TRUE;
++  }
++  auto* t=toolbarState(hwnd); if(!t) return DefWindowProcW(hwnd,msg,wp,lp);
++  switch(msg) {
++  case WM_CREATE: SetTimer(hwnd,plcToolbarTimer,80,nullptr); return 0;
++  case WM_TIMER: if(wp==plcToolbarTimer) toolbarTick(hwnd,t); return 0;
++  case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
++  case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr,MAKEINTRESOURCEW(32512))); return TRUE;
++  case WM_ERASEBKGND: return 1;
++  case WM_PAINT: paintToolbar(hwnd,t); return 0;
++  case WM_MOUSEMOVE: {
++    int hit=toolAt(hwnd,lp); if(hit!=t->hover) { t->hover=hit; InvalidateRect(hwnd,nullptr,FALSE); }
++    TRACKMOUSEEVENT tm={sizeof(tm),TME_LEAVE,hwnd,0}; TrackMouseEvent(&tm); return 0;
++  }
++  case WM_MOUSELEAVE: t->hover=-1; InvalidateRect(hwnd,nullptr,FALSE); return 0;
++  case WM_LBUTTONDOWN: t->down=toolAt(hwnd,lp); SetCapture(hwnd); return 0;
++  case WM_LBUTTONUP: {
++    int hit=toolAt(hwnd,lp), down=t->down; t->down=-1;
++    if(GetCapture()==hwnd) ReleaseCapture();
++    if(hit>=0&&hit==down) {
++      t->policy.interact(GetTickCount64());
++      if(hit==5) { t->policy.pinned=!t->policy.pinned; InvalidateRect(hwnd,nullptr,FALSE); }
++      else if((hit!=2&&hit!=3)||t->ready) {
++        const unsigned commands[]={PlcFit,PlcFullscreen,PlcRefresh,PlcInfo,PlcManager,0,PlcClose};
++        t->owner->ungrabKeyboard(); t->owner->queuePlcMenu(commands[hit]);
++      }
++    } return 0;
++  }
++  case WM_CAPTURECHANGED: t->down=-1; return 0;
++  // Consume all local pointer events, including wheel and double-click. No forwarding to RFB.
++  case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
++  case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MBUTTONDBLCLK:
++  case WM_XBUTTONDOWN: case WM_XBUTTONUP: case WM_XBUTTONDBLCLK: case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL: return 0;
++  case WM_NCDESTROY:
++    KillTimer(hwnd,plcToolbarTimer); if(t->tips&&IsWindow(t->tips)) DestroyWindow(t->tips);
++    SetWindowLongPtrW(hwnd,GWLP_USERDATA,0); delete t; break;
++  }
++  return DefWindowProcW(hwnd,msg,wp,lp);
++}
++static HWND ensureToolbar(HWND parent,DesktopWindow* owner) {
++  SetWindowLongPtrW(parent,GWL_STYLE,GetWindowLongPtrW(parent,GWL_STYLE)|WS_CLIPCHILDREN);
++  if(HWND existing=toolbarFor(parent)) return existing;
++  const wchar_t* name=L"ZeleTech.PlcFloatingToolbar.v1";
++  WNDCLASSW wc={}; wc.lpfnWndProc=plcToolbarProc; wc.hInstance=GetModuleHandleW(nullptr); wc.lpszClassName=name;
++  wc.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));
++  if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return nullptr;
++  // Parent paint excludes the child area; the overlay never changes client geometry.
++  return CreateWindowExW(WS_EX_NOACTIVATE,name,nullptr,WS_CHILD,0,0,0,0,parent,
++                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(plcToolbarId)),wc.hInstance,owner);
++}
++LRESULT CALLBACK plcWindowSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,UINT_PTR id,DWORD_PTR data) {
+   auto* window=reinterpret_cast<DesktopWindow*>(data);
+-  if (msg==WM_INITMENU || msg==WM_INITMENUPOPUP) window->updatePlcMenu();
+-  if (msg==WM_ENTERMENULOOP) window->ungrabKeyboard();
+-  if (msg==WM_COMMAND && lp==0 && HIWORD(wp)==0 && isPlcMenuCommand(LOWORD(wp))) {
+-    window->queuePlcMenu(LOWORD(wp)); return 0;
+-  }
+-  if (msg==WM_NCDESTROY) RemoveWindowSubclass(hwnd,plcWindowSubclass,id);
++  if(msg==WM_KEYDOWN&&wp==VK_F8) { if(!(lp&(1L<<30))) window->showPlcMenu(); return 0; }
++  if(msg==WM_KEYUP&&wp==VK_F8) return 0;
++  // Windows may route wheel events to the focused parent rather than the child under the pointer.
++  if(msg==WM_MOUSEWHEEL||msg==WM_MOUSEHWHEEL) {
++    HWND bar=toolbarFor(hwnd); POINT pt={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)}; RECT bounds={};
++    if(bar&&IsWindowVisible(bar)&&GetWindowRect(bar,&bounds)&&PtInRect(&bounds,pt)) return 0;
++  }
++  if(msg==WM_COMMAND&&lp==0&&HIWORD(wp)==0&&isPlcMenuCommand(LOWORD(wp))) { window->queuePlcMenu(LOWORD(wp)); return 0; }
++  if(msg==WM_NCDESTROY) RemoveWindowSubclass(hwnd,plcWindowSubclass,id);
+   return DefSubclassProc(hwnd,msg,wp,lp);
+ }
+ void applyPlcCaption(HWND hwnd, DesktopWindow* window) {
+-  if (!hwnd) return;
+-  auto theme = plcWindowTheme.getValueStr();
+-  DWORD light = 1, size = sizeof(light);
+-  if (theme == "system")
+-    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+-                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+-  BOOL dark = theme == "dark" || (theme == "system" && light == 0);
+-  DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
+-  if (!SetWindowSubclass(hwnd,plcWindowSubclass,plcMenuSubclass,reinterpret_cast<DWORD_PTR>(window))) return;
+-  if (!GetMenu(hwnd)) {
+-    HMENU menu=makePlcMenu(false);
+-    if (menu && !SetMenu(hwnd,menu)) DestroyMenu(menu);
+-    else if (menu) DrawMenuBar(hwnd);
+-  }
++  if(!hwnd) return;
++  BOOL dark=plcDarkTheme(); DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
++  if(SetWindowSubclass(hwnd,plcWindowSubclass,plcMenuSubclass,reinterpret_cast<DWORD_PTR>(window))) ensureToolbar(hwnd,window);
+ }
+ }
+ void DesktopWindow::updatePlcMenu() {
+-  if (shown()) updateMenuState(GetMenu(fl_xid(this)),cc && cc->readyForInput(),fullscreen_active());
++  if(!shown()) return;
++  HWND bar=toolbarFor(fl_xid(this)); if(!bar) return;
++  auto* t=toolbarState(bar); if(!t) return;
++  bool ready=cc&&cc->readyForInput(), full=fullscreen_active(), fit=bool(plcFitWindow), dark=plcDarkTheme();
++  bool changed=t->ready!=ready||t->fullscreen!=full||t->fit!=fit||t->dark!=dark;
++  t->ready=ready; t->fullscreen=full; t->fit=fit; t->dark=dark;
++  if(changed&&t->policy.visible) InvalidateRect(bar,nullptr,FALSE);
+ }
+ void DesktopWindow::showPlcMenu() {
+-  if (!shown()) return;
+-  ungrabKeyboard();
+-  cursor(FL_CURSOR_DEFAULT);
+-  HMENU popup=makePlcMenu(true);
+-  if (!popup) return;
+-  updateMenuState(popup,cc && cc->readyForInput(),fullscreen_active());
+-  RECT rect={};
+-  GetWindowRect(fl_xid(this),&rect);
+-  const unsigned action=TrackPopupMenu(popup,TPM_RETURNCMD|TPM_NONOTIFY|TPM_LEFTALIGN|TPM_TOPALIGN,
+-                                      rect.left+12,rect.top+40,0,fl_xid(this),nullptr);
+-  DestroyMenu(popup);
+-  if (action) queuePlcMenu(action);
++  if(!shown()) return;
++  HWND bar=ensureToolbar(fl_xid(this),this); if(!bar) return;
++  auto* t=toolbarState(bar); if(!t) return;
++  if(mouseButtonsDown()) return; // Do not intercept an ongoing remote drag.
++  ungrabKeyboard(); t->policy.toggle(GetTickCount64());
++  placeToolbar(bar,t); updatePlcMenu();
++  if(!t->policy.visible) InvalidateRect(fl_xid(this),nullptr,FALSE);
+ }
+ void DesktopWindow::queuePlcMenu(unsigned action) {
+   if (!isPlcMenuCommand(action)) return;
+diff --git a/vncviewer/PlcMenuText.h b/vncviewer/PlcMenuText.h
+index 36c10fa..b23a95d 100644
+--- a/vncviewer/PlcMenuText.h
++++ b/vncviewer/PlcMenuText.h
+@@ -3,23 +3,23 @@
+ #define PLC_MENU_TEXT_H
+ #include <string>
+ namespace plc {
+-struct MenuText { const char* lang; const wchar_t *view,*connection,*settings,*fit,*fullscreen,*refresh,*info,*close,*manager,*local,*error,*saved; };
++struct MenuText { const char* lang; const wchar_t *view,*connection,*settings,*fit,*fullscreen,*refresh,*info,*close,*manager,*local,*error,*saved,*pin; };
+ inline const MenuText& menuText(const std::string& lang) {
+   static const MenuText labels[] = {
+-    {"en",L"View",L"Connection",L"Settings",L"Fit to window",L"Full screen (F11)",L"Refresh screen",L"Connection information",L"Close HMI",L"Open PLC manager",L"Local menu (F8)",L"Cannot open PLC manager.",L"Changes to saved settings apply to new sessions."},
+-    {"hr",L"Prikaz",L"Veza",L"Postavke",L"Prilagodi prozoru",L"Cijeli zaslon (F11)",L"Osvježi prikaz",L"Informacije o vezi",L"Zatvori HMI",L"Otvori PLC upravitelj",L"Lokalni izbornik (F8)",L"PLC upravitelj se ne može otvoriti.",L"Promjene spremljenih postavki vrijede za nove sesije."},
+-    {"de",L"Ansicht",L"Verbindung",L"Einstellungen",L"An Fenster anpassen",L"Vollbild (F11)",L"Anzeige aktualisieren",L"Verbindungsinformationen",L"HMI schließen",L"PLC-Verwaltung öffnen",L"Lokales Menü (F8)",L"PLC-Verwaltung kann nicht geöffnet werden.",L"Gespeicherte Einstellungen gelten für neue Sitzungen."},
+-    {"fr",L"Affichage",L"Connexion",L"Paramètres",L"Adapter à la fenêtre",L"Plein écran (F11)",L"Actualiser l’affichage",L"Informations de connexion",L"Fermer HMI",L"Ouvrir le gestionnaire PLC",L"Menu local (F8)",L"Impossible d’ouvrir le gestionnaire PLC.",L"Les paramètres enregistrés s’appliquent aux nouvelles sessions."},
+-    {"es",L"Vista",L"Conexión",L"Ajustes",L"Ajustar a la ventana",L"Pantalla completa (F11)",L"Actualizar pantalla",L"Información de conexión",L"Cerrar HMI",L"Abrir gestor PLC",L"Menú local (F8)",L"No se puede abrir el gestor PLC.",L"Los ajustes guardados se aplican a nuevas sesiones."},
+-    {"pt",L"Vista",L"Ligação",L"Definições",L"Ajustar à janela",L"Ecrã inteiro (F11)",L"Atualizar ecrã",L"Informações de ligação",L"Fechar HMI",L"Abrir gestor PLC",L"Menu local (F8)",L"Não foi possível abrir o gestor PLC.",L"As definições guardadas aplicam-se a novas sessões."},
+-    {"pl",L"Widok",L"Połączenie",L"Ustawienia",L"Dopasuj do okna",L"Pełny ekran (F11)",L"Odśwież ekran",L"Informacje o połączeniu",L"Zamknij HMI",L"Otwórz menedżer PLC",L"Menu lokalne (F8)",L"Nie można otworzyć menedżera PLC.",L"Zapisane ustawienia dotyczą nowych sesji."},
+-    {"sl",L"Prikaz",L"Povezava",L"Nastavitve",L"Prilagodi oknu",L"Celozaslonsko (F11)",L"Osveži prikaz",L"Podatki o povezavi",L"Zapri HMI",L"Odpri upravljalnik PLC",L"Lokalni meni (F8)",L"Upravljalnika PLC ni mogoče odpreti.",L"Shranjene nastavitve veljajo za nove seje."},
+-    {"it",L"Visualizza",L"Connessione",L"Impostazioni",L"Adatta alla finestra",L"Schermo intero (F11)",L"Aggiorna schermo",L"Informazioni connessione",L"Chiudi HMI",L"Apri gestore PLC",L"Menu locale (F8)",L"Impossibile aprire il gestore PLC.",L"Le impostazioni salvate valgono per le nuove sessioni."},
+-    {"cs",L"Zobrazení",L"Připojení",L"Nastavení",L"Přizpůsobit oknu",L"Celá obrazovka (F11)",L"Obnovit obrazovku",L"Informace o připojení",L"Zavřít HMI",L"Otevřít správce PLC",L"Místní nabídka (F8)",L"Nelze otevřít správce PLC.",L"Uložená nastavení platí pro nové relace."},
+-    {"tr",L"Görünüm",L"Bağlantı",L"Ayarlar",L"Pencereye sığdır",L"Tam ekran (F11)",L"Ekranı yenile",L"Bağlantı bilgileri",L"HMI kapat",L"PLC yöneticisini aç",L"Yerel menü (F8)",L"PLC yöneticisi açılamadı.",L"Kaydedilen ayarlar yeni oturumlarda geçerlidir."},
+-    {"ru",L"Вид",L"Соединение",L"Настройки",L"Подогнать под окно",L"Полный экран (F11)",L"Обновить экран",L"Сведения о соединении",L"Закрыть HMI",L"Открыть менеджер PLC",L"Локальное меню (F8)",L"Не удалось открыть менеджер PLC.",L"Сохранённые настройки применяются к новым сеансам."},
+-    {"nl",L"Beeld",L"Verbinding",L"Instellingen",L"Aanpassen aan venster",L"Volledig scherm (F11)",L"Scherm vernieuwen",L"Verbindingsinformatie",L"HMI sluiten",L"PLC-beheer openen",L"Lokaal menu (F8)",L"PLC-beheer kan niet worden geopend.",L"Opgeslagen instellingen gelden voor nieuwe sessies."},
+-    {"hu",L"Nézet",L"Kapcsolat",L"Beállítások",L"Ablakhoz igazítás",L"Teljes képernyő (F11)",L"Képernyő frissítése",L"Kapcsolati információk",L"HMI bezárása",L"PLC-kezelő megnyitása",L"Helyi menü (F8)",L"A PLC-kezelő nem nyitható meg.",L"A mentett beállítások az új munkamenetekre érvényesek."},
++    {"en",L"View",L"Connection",L"Settings",L"Fit to window",L"Full screen (F11)",L"Refresh screen",L"Connection information",L"Close HMI",L"Open PLC manager",L"Local menu (F8)",L"Cannot open PLC manager.",L"Changes to saved settings apply to new sessions.",L"Pin toolbar"},
++    {"hr",L"Prikaz",L"Veza",L"Postavke",L"Prilagodi prozoru",L"Cijeli zaslon (F11)",L"Osvježi prikaz",L"Informacije o vezi",L"Zatvori HMI",L"Otvori PLC upravitelj",L"Lokalni izbornik (F8)",L"PLC upravitelj se ne može otvoriti.",L"Promjene spremljenih postavki vrijede za nove sesije.",L"Prikvači alatnu traku"},
++    {"de",L"Ansicht",L"Verbindung",L"Einstellungen",L"An Fenster anpassen",L"Vollbild (F11)",L"Anzeige aktualisieren",L"Verbindungsinformationen",L"HMI schließen",L"PLC-Verwaltung öffnen",L"Lokales Menü (F8)",L"PLC-Verwaltung kann nicht geöffnet werden.",L"Gespeicherte Einstellungen gelten für neue Sitzungen.",L"Symbolleiste anheften"},
++    {"fr",L"Affichage",L"Connexion",L"Paramètres",L"Adapter à la fenêtre",L"Plein écran (F11)",L"Actualiser l’affichage",L"Informations de connexion",L"Fermer HMI",L"Ouvrir le gestionnaire PLC",L"Menu local (F8)",L"Impossible d’ouvrir le gestionnaire PLC.",L"Les paramètres enregistrés s’appliquent aux nouvelles sessions.",L"Épingler la barre d’outils"},
++    {"es",L"Vista",L"Conexión",L"Ajustes",L"Ajustar a la ventana",L"Pantalla completa (F11)",L"Actualizar pantalla",L"Información de conexión",L"Cerrar HMI",L"Abrir gestor PLC",L"Menú local (F8)",L"No se puede abrir el gestor PLC.",L"Los ajustes guardados se aplican a nuevas sesiones.",L"Fijar barra de herramientas"},
++    {"pt",L"Vista",L"Ligação",L"Definições",L"Ajustar à janela",L"Ecrã inteiro (F11)",L"Atualizar ecrã",L"Informações de ligação",L"Fechar HMI",L"Abrir gestor PLC",L"Menu local (F8)",L"Não foi possível abrir o gestor PLC.",L"As definições guardadas aplicam-se a novas sessões.",L"Fixar barra de ferramentas"},
++    {"pl",L"Widok",L"Połączenie",L"Ustawienia",L"Dopasuj do okna",L"Pełny ekran (F11)",L"Odśwież ekran",L"Informacje o połączeniu",L"Zamknij HMI",L"Otwórz menedżer PLC",L"Menu lokalne (F8)",L"Nie można otworzyć menedżera PLC.",L"Zapisane ustawienia dotyczą nowych sesji.",L"Przypnij pasek narzędzi"},
++    {"sl",L"Prikaz",L"Povezava",L"Nastavitve",L"Prilagodi oknu",L"Celozaslonsko (F11)",L"Osveži prikaz",L"Podatki o povezavi",L"Zapri HMI",L"Odpri upravljalnik PLC",L"Lokalni meni (F8)",L"Upravljalnika PLC ni mogoče odpreti.",L"Shranjene nastavitve veljajo za nove seje.",L"Pripni orodno vrstico"},
++    {"it",L"Visualizza",L"Connessione",L"Impostazioni",L"Adatta alla finestra",L"Schermo intero (F11)",L"Aggiorna schermo",L"Informazioni connessione",L"Chiudi HMI",L"Apri gestore PLC",L"Menu locale (F8)",L"Impossibile aprire il gestore PLC.",L"Le impostazioni salvate valgono per le nuove sessioni.",L"Fissa barra degli strumenti"},
++    {"cs",L"Zobrazení",L"Připojení",L"Nastavení",L"Přizpůsobit oknu",L"Celá obrazovka (F11)",L"Obnovit obrazovku",L"Informace o připojení",L"Zavřít HMI",L"Otevřít správce PLC",L"Místní nabídka (F8)",L"Nelze otevřít správce PLC.",L"Uložená nastavení platí pro nové relace.",L"Připnout panel nástrojů"},
++    {"tr",L"Görünüm",L"Bağlantı",L"Ayarlar",L"Pencereye sığdır",L"Tam ekran (F11)",L"Ekranı yenile",L"Bağlantı bilgileri",L"HMI kapat",L"PLC yöneticisini aç",L"Yerel menü (F8)",L"PLC yöneticisi açılamadı.",L"Kaydedilen ayarlar yeni oturumlarda geçerlidir.",L"Araç çubuğunu sabitle"},
++    {"ru",L"Вид",L"Соединение",L"Настройки",L"Подогнать под окно",L"Полный экран (F11)",L"Обновить экран",L"Сведения о соединении",L"Закрыть HMI",L"Открыть менеджер PLC",L"Локальное меню (F8)",L"Не удалось открыть менеджер PLC.",L"Сохранённые настройки применяются к новым сеансам.",L"Закрепить панель инструментов"},
++    {"nl",L"Beeld",L"Verbinding",L"Instellingen",L"Aanpassen aan venster",L"Volledig scherm (F11)",L"Scherm vernieuwen",L"Verbindingsinformatie",L"HMI sluiten",L"PLC-beheer openen",L"Lokaal menu (F8)",L"PLC-beheer kan niet worden geopend.",L"Opgeslagen instellingen gelden voor nieuwe sessies.",L"Werkbalk vastzetten"},
++    {"hu",L"Nézet",L"Kapcsolat",L"Beállítások",L"Ablakhoz igazítás",L"Teljes képernyő (F11)",L"Képernyő frissítése",L"Kapcsolati információk",L"HMI bezárása",L"PLC-kezelő megnyitása",L"Helyi menü (F8)",L"A PLC-kezelő nem nyitható meg.",L"A mentett beállítások az új munkamenetekre érvényesek.",L"Eszköztár rögzítése"},
+   };
+   for (const auto& t : labels) if (lang == t.lang) return t;
+   return labels[0];
+diff --git a/vncviewer/PlcToolbarPolicy.h b/vncviewer/PlcToolbarPolicy.h
+new file mode 100644
+index 0000000..5b83e78
+--- /dev/null
++++ b/vncviewer/PlcToolbarPolicy.h
+@@ -0,0 +1,33 @@
++// Local overlay state, independent of RFB. Monotonic time in milliseconds.
++#ifndef PLC_TOOLBAR_POLICY_H
++#define PLC_TOOLBAR_POLICY_H
++#include <cstdint>
++#include <algorithm>
++namespace plc {
++struct ToolbarGeometry { int x,w,h; };
++inline ToolbarGeometry toolbarGeometry(int width,int height,int dpi) {
++  // DPI math mirrors MulDiv's nearest integer rounding at positive sizes.
++  const int w=(std::max)(0,(std::min)(width,(294*dpi+48)/96));
++  const int h=(std::max)(0,(std::min)(height,(40*dpi+48)/96));
++  return {(std::max)(0,(width-w)/2),w,h};
++}
++struct ToolbarPolicy {
++  bool visible=false,pinned=false,suppressHover=false;
++  std::uint64_t deadline=0;
++  void interact(std::uint64_t now) { deadline=now+1200; }
++  void toggle(std::uint64_t now) {
++    if(visible) { visible=false; pinned=false; suppressHover=true; }
++    else { visible=true; suppressHover=false; deadline=now+1800; }
++  }
++  void tick(std::uint64_t now,bool active,bool hot,bool inside,bool buttons) {
++    if(buttons) return; // Never show/hide over an active remote drag or local click.
++    if(!active) { visible=false; return; }
++    if(!hot) suppressHover=false;
++    if(pinned) { visible=true; return; }
++    if(!visible) { if(hot&&!suppressHover) { visible=true; interact(now); } return; }
++    if(inside) interact(now);
++    else if(now>=deadline) visible=false;
++  }
++};
++}
++#endif

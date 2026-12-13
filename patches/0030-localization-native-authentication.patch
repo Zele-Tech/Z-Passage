@@ -1,0 +1,355 @@
+diff --git a/FORK_CHANGES.md b/FORK_CHANGES.md
+--- a/FORK_CHANGES.md
++++ b/FORK_CHANGES.md
+@@ -97,3 +97,6 @@
+ 
+ The new icon is also present as `manager/ZPassage/Assets/Z-Passage.ico` and a PNG.
+ The upstream archive is unmodified. The ordered patch series plus the icon reproduces the integrated source.
++
++## Patch 0030 — V0.98 development phase 07 (2026-12-11)
++Expanded dedicated PLC HMI authentication, connection, retry and menu catalogues to 24 languages. Route authentication failures through localized labels, with an optional Windows Unicode task dialog and a localized FLTK fallback. Runtime Windows testing remains pending.
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -299,7 +299,7 @@
+ DesktopWindow::DesktopWindow(int w, int h, CConn* cc_,
+                              const std::string& targetName)
+   : Fl_Window(w, h), cc(cc_), viewportGroup(nullptr),
+-    connectionStatus(plcText("Povezivanje s PLC-om…", "Connecting to PLC...")), plcTargetName(targetName),
++    connectionStatus(plc::retryText(plcLanguage.getValueStr(),plc::RetryText::Connecting)), plcTargetName(targetName),
+     viewport(nullptr), offscreen(nullptr),
+     firstUpdate(true),
+     delayedFullscreen(false), sentDesktopSize(false),
+@@ -549,7 +549,7 @@
+   viewportGroup->begin();
+   viewport = new Viewport(width, height, cc);
+   Fl_Group::current(previous);
+-  setConnectionStatus(plcText("Čekanje HMI prikaza…", "Waiting for HMI..."));
++  setConnectionStatus(plc::connectionText(plcLanguage.getValueStr(),plc::ConnectionText::Frame));
+   updateCaption();
+   repositionWidgets();
+ }
+@@ -571,7 +571,7 @@
+   }
+   cc = nullptr;
+   cursor(FL_CURSOR_DEFAULT);
+-  setConnectionStatus(plcText("Veza prekinuta. Ponovno povezivanje…", "Connection lost. Reconnecting..."));
++  setConnectionStatus(plc::retryText(plcLanguage.getValueStr(),plc::RetryText::Lost));
+   repositionWidgets();
+ }
+ 
+@@ -1152,7 +1152,7 @@
+     const bool next=!bool(viewOnly);
+     if (next) { self->prepareViewOnly(); viewOnly.setParam(true); }
+     if (persistViewOnly(next)) { viewOnly.setParam(next); self->applyLiveOptions(); }
+-    else plc::nativeMessage(fl_xid(self),"Z-Passage",plcText("Spremanje postavke nije potvrđeno.","Setting could not be saved."),MB_OK|MB_ICONWARNING);
++    else plc::nativeMessage(fl_xid(self),"Z-Passage",plc::connectionText(plcLanguage.getValueStr(),plc::ConnectionText::SaveFailed),MB_OK|MB_ICONWARNING);
+     break;
+   }
+   case PlcClose: disconnect(); return;
+diff --git a/vncviewer/OptionsDialog.cxx b/vncviewer/OptionsDialog.cxx
+--- a/vncviewer/OptionsDialog.cxx
++++ b/vncviewer/OptionsDialog.cxx
+@@ -48,6 +48,7 @@
+ #include "fltk/util.h"
+ #include "fltk/Fl_Monitor_Arrangement.h"
+ #include "fltk/Fl_Navigation.h"
++#include "PlcConnectionText.h"
+ 
+ #ifdef __APPLE__
+ #include "cocoa.h"
+@@ -69,7 +70,7 @@
+ static std::set<OptionsDialog *> instances;
+ 
+ OptionsDialog::OptionsDialog()
+-  : Fl_Window(580, 420, plcPersistentWindow ? plcText("Postavke HMI-ja", "Z-Passage - HMI settings") : _("Z-Passage HMI options"))
++  : Fl_Window(580, 420, plcPersistentWindow ? plc::connectionText(plcLanguage.getValueStr(),plc::ConnectionText::HmiSettings) : _("Z-Passage HMI options"))
+ {
+   int x, y;
+   Fl_Navigation *navigation;
+diff --git a/vncviewer/PlcAuthText.h b/vncviewer/PlcAuthText.h
+--- a/vncviewer/PlcAuthText.h
++++ b/vncviewer/PlcAuthText.h
+@@ -6,25 +6,25 @@
+ namespace plc {
+ enum class AuthText { Title, Password, Username, Reveal, Save, Connect, Cancel, Insecure, Secure, SaveUnconfirmed, UserSession, FailedTitle, Failed, Retry, Edit };
+ inline const char* authText(const std::string& lang, AuthText key) {
+-  static const char* codes[]={"hr","en","de","fr","es","pt","pl","sl","it","cs","tr","ru","nl","hu"};
+-  static const char* const labels[][14]={
+-    {"Potrebna je lozinka", "Password required", "Passwort erforderlich", "Mot de passe requis", "Se requiere contraseña", "Palavra-passe necessária", "Wymagane hasło", "Potrebno je geslo", "Password richiesta", "Je vyžadováno heslo", "Parola gerekli", "Требуется пароль", "Wachtwoord vereist", "Jelszó szükséges"},
+-    {"Lozinka", "Password", "Passwort", "Mot de passe", "Contraseña", "Palavra-passe", "Hasło", "Geslo", "Password", "Heslo", "Parola", "Пароль", "Wachtwoord", "Jelszó"},
+-    {"Korisničko ime", "Username", "Benutzername", "Nom d’utilisateur", "Usuario", "Nome de utilizador", "Nazwa użytkownika", "Uporabniško ime", "Nome utente", "Uživatelské jméno", "Kullanıcı adı", "Имя пользователя", "Gebruikersnaam", "Felhasználónév"},
+-    {"Prikaži unesenu lozinku", "Show entered password", "Eingegebenes Passwort anzeigen", "Afficher le mot de passe saisi", "Mostrar contraseña introducida", "Mostrar palavra-passe introduzida", "Pokaż wpisane hasło", "Prikaži vneseno geslo", "Mostra password inserita", "Zobrazit zadané heslo", "Girilen parolayı göster", "Показать введённый пароль", "Ingevoerd wachtwoord tonen", "Beírt jelszó megjelenítése"},
+-    {"Spremi lozinku za ovaj PLC", "Save password for this PLC", "Passwort für diesen PLC speichern", "Enregistrer le mot de passe de ce PLC", "Guardar contraseña de este PLC", "Guardar palavra-passe deste PLC", "Zapisz hasło dla tego PLC", "Shrani geslo za ta PLC", "Salva password per questo PLC", "Uložit heslo pro tento PLC", "Bu PLC için parolayı kaydet", "Сохранить пароль для этого ПЛК", "Wachtwoord voor deze PLC opslaan", "Jelszó mentése ehhez a PLC-hez"},
+-    {"Poveži se", "Connect", "Verbinden", "Connecter", "Conectar", "Ligar", "Połącz", "Poveži", "Connetti", "Připojit", "Bağlan", "Подключиться", "Verbinden", "Csatlakozás"},
+-    {"Odustani", "Cancel", "Abbrechen", "Annuler", "Cancelar", "Cancelar", "Anuluj", "Prekliči", "Annulla", "Zrušit", "İptal", "Отмена", "Annuleren", "Mégse"},
+-    {"Veza nije šifrirana", "Connection is not encrypted", "Verbindung ist nicht verschlüsselt", "Connexion non chiffrée", "Conexión sin cifrar", "Ligação não cifrada", "Połączenie nie jest szyfrowane", "Povezava ni šifrirana", "Connessione non cifrata", "Připojení není šifrováno", "Bağlantı şifrelenmemiş", "Соединение не зашифровано", "Verbinding is niet versleuteld", "A kapcsolat nem titkosított"},
+-    {"Veza je zaštićena", "Connection is secure", "Verbindung ist sicher", "Connexion sécurisée", "Conexión segura", "Ligação segura", "Połączenie jest bezpieczne", "Povezava je varna", "Connessione sicura", "Připojení je zabezpečeno", "Bağlantı güvenli", "Соединение защищено", "Verbinding is beveiligd", "A kapcsolat biztonságos"},
+-    {"Spremanje lozinke nije potvrđeno. Veza ostaje aktivna.", "Password saving could not be confirmed. Connection remains active.", "Passwortspeicherung nicht bestätigt. Verbindung bleibt aktiv.", "Enregistrement non confirmé. La connexion reste active.", "Guardado no confirmado. La conexión sigue activa.", "Gravação não confirmada. A ligação mantém-se ativa.", "Nie potwierdzono zapisu hasła. Połączenie pozostaje aktywne.", "Shranjevanje gesla ni potrjeno. Povezava ostaja aktivna.", "Salvataggio non confermato. La connessione resta attiva.", "Uložení hesla nebylo potvrzeno. Připojení zůstává aktivní.", "Parola kaydı doğrulanamadı. Bağlantı etkin kalır.", "Сохранение пароля не подтверждено. Соединение остаётся активным.", "Opslaan niet bevestigd. Verbinding blijft actief.", "A jelszó mentése nem igazolt. A kapcsolat aktív marad."},
+-    {"Prijava s korisničkim imenom vrijedi samo za ovu sesiju.", "Username sign-in is for this session only.", "Benutzeranmeldung gilt nur für diese Sitzung.", "Connexion avec identifiant pour cette session uniquement.", "Inicio con usuario solo para esta sesión.", "Início com utilizador apenas nesta sessão.", "Logowanie z nazwą użytkownika tylko w tej sesji.", "Prijava z uporabniškim imenom le za to sejo.", "Accesso con nome utente solo per questa sessione.", "Přihlášení uživatele pouze pro tuto relaci.", "Kullanıcı adıyla giriş yalnızca bu oturum için.", "Вход с именем пользователя только для этого сеанса.", "Aanmelden met gebruikersnaam alleen voor deze sessie.", "Felhasználónévvel csak erre a munkamenetre."},
+-    {"Neuspješna prijava", "Authentication failed", "Anmeldung fehlgeschlagen", "Échec de la connexion", "Error de autenticación", "Falha de autenticação", "Logowanie nieudane", "Prijava ni uspela", "Accesso non riuscito", "Přihlášení se nezdařilo", "Oturum açılamadı", "Ошибка входа", "Aanmelden mislukt", "Sikertelen bejelentkezés"},
+-    {"Provjeri lozinku za ovaj PLC i pokušaj ponovno.", "Check the password for this PLC and try again.", "Prüfen Sie das Passwort für diesen PLC.", "Vérifiez le mot de passe de ce PLC.", "Comprueba la contraseña de este PLC.", "Verifique a palavra-passe deste PLC.", "Sprawdź hasło tego PLC.", "Preveri geslo za ta PLC.", "Controlla la password di questo PLC.", "Zkontrolujte heslo tohoto PLC.", "Bu PLC için parolayı kontrol edin.", "Проверьте пароль этого ПЛК.", "Controleer het wachtwoord van deze PLC.", "Ellenőrizze a PLC jelszavát."},
+-    {"Ponovi", "Retry", "Erneut versuchen", "Réessayer", "Reintentar", "Tentar novamente", "Ponów", "Ponovi", "Riprova", "Opakovat", "Tekrar dene", "Повторить", "Opnieuw proberen", "Újra"},
+-    {"Uredi lozinku", "Edit password", "Passwort ändern", "Modifier le mot de passe", "Editar contraseña", "Editar palavra-passe", "Edytuj hasło", "Uredi geslo", "Modifica password", "Upravit heslo", "Parolayı düzenle", "Изменить пароль", "Wachtwoord wijzigen", "Jelszó módosítása"},
++  static const char* codes[]={"hr","en","de","fr","es","pt","pl","sl","it","cs","tr","ru","nl","hu","zh-CN","zh-TW","ja","ko","he","ar","hi","vi","th","id"};
++  static const char* const labels[][24]={
++    {"Potrebna je lozinka", "Password required", "Passwort erforderlich", "Mot de passe requis", "Se requiere contraseña", "Palavra-passe necessária", "Wymagane hasło", "Potrebno je geslo", "Password richiesta", "Je vyžadováno heslo", "Parola gerekli", "Требуется пароль", "Wachtwoord vereist", "Jelszó szükséges", "需要密码", "需要密碼", "パスワードが必要です", "암호가 필요합니다", "נדרשת סיסמה", "كلمة المرور مطلوبة", "पासवर्ड आवश्यक है", "Cần mật khẩu", "ต้องใช้รหัสผ่าน", "Kata sandi diperlukan"},
++    {"Lozinka", "Password", "Passwort", "Mot de passe", "Contraseña", "Palavra-passe", "Hasło", "Geslo", "Password", "Heslo", "Parola", "Пароль", "Wachtwoord", "Jelszó", "密码", "密碼", "パスワード", "암호", "סיסמה", "كلمة المرور", "पासवर्ड", "Mật khẩu", "รหัสผ่าน", "Kata sandi"},
++    {"Korisničko ime", "Username", "Benutzername", "Nom d’utilisateur", "Usuario", "Nome de utilizador", "Nazwa użytkownika", "Uporabniško ime", "Nome utente", "Uživatelské jméno", "Kullanıcı adı", "Имя пользователя", "Gebruikersnaam", "Felhasználónév", "用户名", "使用者名稱", "ユーザー名", "사용자 이름", "שם משתמש", "اسم المستخدم", "उपयोगकर्ता नाम", "Tên người dùng", "ชื่อผู้ใช้", "Nama pengguna"},
++    {"Prikaži unesenu lozinku", "Show entered password", "Eingegebenes Passwort anzeigen", "Afficher le mot de passe saisi", "Mostrar contraseña introducida", "Mostrar palavra-passe introduzida", "Pokaż wpisane hasło", "Prikaži vneseno geslo", "Mostra password inserita", "Zobrazit zadané heslo", "Girilen parolayı göster", "Показать введённый пароль", "Ingevoerd wachtwoord tonen", "Beírt jelszó megjelenítése", "显示输入的密码", "顯示輸入的密碼", "入力したパスワードを表示", "입력한 암호 표시", "הצגת הסיסמה שהוזנה", "إظهار كلمة المرور المدخلة", "दर्ज किया गया पासवर्ड दिखाएँ", "Hiện mật khẩu đã nhập", "แสดงรหัสผ่านที่ป้อน", "Tampilkan kata sandi yang dimasukkan"},
++    {"Spremi lozinku za ovaj PLC", "Save password for this PLC", "Passwort für diesen PLC speichern", "Enregistrer le mot de passe de ce PLC", "Guardar contraseña de este PLC", "Guardar palavra-passe deste PLC", "Zapisz hasło dla tego PLC", "Shrani geslo za ta PLC", "Salva password per questo PLC", "Uložit heslo pro tento PLC", "Bu PLC için parolayı kaydet", "Сохранить пароль для этого ПЛК", "Wachtwoord voor deze PLC opslaan", "Jelszó mentése ehhez a PLC-hez", "保存此 PLC 的密码", "儲存此 PLC 的密碼", "この PLC のパスワードを保存", "이 PLC의 암호 저장", "שמירת הסיסמה עבור PLC זה", "حفظ كلمة مرور PLC هذا", "इस PLC का पासवर्ड सहेजें", "Lưu mật khẩu cho PLC này", "บันทึกรหัสผ่านสำหรับ PLC นี้", "Simpan kata sandi untuk PLC ini"},
++    {"Poveži se", "Connect", "Verbinden", "Connecter", "Conectar", "Ligar", "Połącz", "Poveži", "Connetti", "Připojit", "Bağlan", "Подключиться", "Verbinden", "Csatlakozás", "连接", "連線", "接続", "연결", "התחברות", "اتصال", "कनेक्ट करें", "Kết nối", "เชื่อมต่อ", "Hubungkan"},
++    {"Odustani", "Cancel", "Abbrechen", "Annuler", "Cancelar", "Cancelar", "Anuluj", "Prekliči", "Annulla", "Zrušit", "İptal", "Отмена", "Annuleren", "Mégse", "取消", "取消", "キャンセル", "취소", "ביטול", "إلغاء", "रद्द करें", "Hủy", "ยกเลิก", "Batal"},
++    {"Veza nije šifrirana", "Connection is not encrypted", "Verbindung ist nicht verschlüsselt", "Connexion non chiffrée", "Conexión sin cifrar", "Ligação não cifrada", "Połączenie nie jest szyfrowane", "Povezava ni šifrirana", "Connessione non cifrata", "Připojení není šifrováno", "Bağlantı şifrelenmemiş", "Соединение не зашифровано", "Verbinding is niet versleuteld", "A kapcsolat nem titkosított", "连接未加密", "連線未加密", "接続は暗号化されていません", "연결이 암호화되지 않았습니다", "החיבור אינו מוצפן", "الاتصال غير مشفر", "कनेक्शन एन्क्रिप्ट नहीं है", "Kết nối không được mã hóa", "การเชื่อมต่อไม่ได้เข้ารหัส", "Koneksi tidak dienkripsi"},
++    {"Veza je zaštićena", "Connection is secure", "Verbindung ist sicher", "Connexion sécurisée", "Conexión segura", "Ligação segura", "Połączenie jest bezpieczne", "Povezava je varna", "Connessione sicura", "Připojení je zabezpečeno", "Bağlantı güvenli", "Соединение защищено", "Verbinding is beveiligd", "A kapcsolat biztonságos", "连接安全", "連線安全", "接続は保護されています", "연결이 보호됩니다", "החיבור מאובטח", "الاتصال آمن", "कनेक्शन सुरक्षित है", "Kết nối an toàn", "การเชื่อมต่อปลอดภัย", "Koneksi aman"},
++    {"Spremanje lozinke nije potvrđeno. Veza ostaje aktivna.", "Password saving could not be confirmed. Connection remains active.", "Passwortspeicherung nicht bestätigt. Verbindung bleibt aktiv.", "Enregistrement non confirmé. La connexion reste active.", "Guardado no confirmado. La conexión sigue activa.", "Gravação não confirmada. A ligação mantém-se ativa.", "Nie potwierdzono zapisu hasła. Połączenie pozostaje aktywne.", "Shranjevanje gesla ni potrjeno. Povezava ostaja aktivna.", "Salvataggio non confermato. La connessione resta attiva.", "Uložení hesla nebylo potvrzeno. Připojení zůstává aktivní.", "Parola kaydı doğrulanamadı. Bağlantı etkin kalır.", "Сохранение пароля не подтверждено. Соединение остаётся активным.", "Opslaan niet bevestigd. Verbinding blijft actief.", "A jelszó mentése nem igazolt. A kapcsolat aktív marad.", "无法确认密码已保存。连接保持活动。", "無法確認密碼已儲存。連線保持作用中。", "パスワードの保存を確認できませんでした。接続は維持されます。", "암호 저장을 확인할 수 없습니다. 연결은 유지됩니다.", "לא ניתן לאמת את שמירת הסיסמה. החיבור נשאר פעיל.", "تعذر تأكيد حفظ كلمة المرور. يبقى الاتصال نشطًا.", "पासवर्ड सहेजने की पुष्टि नहीं हुई। कनेक्शन सक्रिय रहेगा।", "Không thể xác nhận việc lưu mật khẩu. Kết nối vẫn hoạt động.", "ไม่สามารถยืนยันการบันทึกรหัสผ่านได้ การเชื่อมต่อยังคงทำงาน", "Penyimpanan kata sandi tidak dapat dikonfirmasi. Koneksi tetap aktif."},
++    {"Prijava s korisničkim imenom vrijedi samo za ovu sesiju.", "Username sign-in is for this session only.", "Benutzeranmeldung gilt nur für diese Sitzung.", "Connexion avec identifiant pour cette session uniquement.", "Inicio con usuario solo para esta sesión.", "Início com utilizador apenas nesta sessão.", "Logowanie z nazwą użytkownika tylko w tej sesji.", "Prijava z uporabniškim imenom le za to sejo.", "Accesso con nome utente solo per questa sessione.", "Přihlášení uživatele pouze pro tuto relaci.", "Kullanıcı adıyla giriş yalnızca bu oturum için.", "Вход с именем пользователя только для этого сеанса.", "Aanmelden met gebruikersnaam alleen voor deze sessie.", "Felhasználónévvel csak erre a munkamenetre.", "用户名登录仅适用于本次会话。", "使用者名稱登入僅適用於本次工作階段。", "ユーザー名によるログインは今回のセッションのみ有効です。", "사용자 이름 로그인은 현재 세션에만 적용됩니다.", "כניסה עם שם משתמש תקפה להפעלה זו בלבד.", "تسجيل الدخول باسم المستخدم صالح لهذه الجلسة فقط.", "उपयोगकर्ता नाम से साइन-इन केवल इस सत्र के लिए है।", "Đăng nhập bằng tên người dùng chỉ có hiệu lực trong phiên này.", "การเข้าสู่ระบบด้วยชื่อผู้ใช้ใช้ได้เฉพาะเซสชันนี้", "Masuk dengan nama pengguna hanya berlaku untuk sesi ini."},
++    {"Neuspješna prijava", "Authentication failed", "Anmeldung fehlgeschlagen", "Échec de la connexion", "Error de autenticación", "Falha de autenticação", "Logowanie nieudane", "Prijava ni uspela", "Accesso non riuscito", "Přihlášení se nezdařilo", "Oturum açılamadı", "Ошибка входа", "Aanmelden mislukt", "Sikertelen bejelentkezés", "身份验证失败", "驗證失敗", "認証に失敗しました", "인증 실패", "האימות נכשל", "فشلت المصادقة", "प्रमाणीकरण विफल", "Xác thực thất bại", "การยืนยันตัวตนล้มเหลว", "Autentikasi gagal"},
++    {"Provjeri lozinku za ovaj PLC i pokušaj ponovno.", "Check the password for this PLC and try again.", "Prüfen Sie das Passwort für diesen PLC.", "Vérifiez le mot de passe de ce PLC.", "Comprueba la contraseña de este PLC.", "Verifique a palavra-passe deste PLC.", "Sprawdź hasło tego PLC.", "Preveri geslo za ta PLC.", "Controlla la password di questo PLC.", "Zkontrolujte heslo tohoto PLC.", "Bu PLC için parolayı kontrol edin.", "Проверьте пароль этого ПЛК.", "Controleer het wachtwoord van deze PLC.", "Ellenőrizze a PLC jelszavát.", "请检查此 PLC 的密码，然后重试。", "請檢查此 PLC 的密碼，然後重試。", "この PLC のパスワードを確認して再試行してください。", "이 PLC의 암호를 확인하고 다시 시도하세요.", "יש לבדוק את הסיסמה של PLC זה ולנסות שוב.", "تحقق من كلمة مرور PLC هذا وحاول مرة أخرى.", "इस PLC का पासवर्ड जाँचें और पुनः प्रयास करें।", "Kiểm tra mật khẩu của PLC này rồi thử lại.", "ตรวจสอบรหัสผ่านของ PLC นี้แล้วลองอีกครั้ง", "Periksa kata sandi PLC ini dan coba lagi."},
++    {"Ponovi", "Retry", "Erneut versuchen", "Réessayer", "Reintentar", "Tentar novamente", "Ponów", "Ponovi", "Riprova", "Opakovat", "Tekrar dene", "Повторить", "Opnieuw proberen", "Újra", "重试", "重試", "再試行", "다시 시도", "ניסיון חוזר", "إعادة المحاولة", "पुनः प्रयास करें", "Thử lại", "ลองอีกครั้ง", "Coba lagi"},
++    {"Uredi lozinku", "Edit password", "Passwort ändern", "Modifier le mot de passe", "Editar contraseña", "Editar palavra-passe", "Edytuj hasło", "Uredi geslo", "Modifica password", "Upravit heslo", "Parolayı düzenle", "Изменить пароль", "Wachtwoord wijzigen", "Jelszó módosítása", "编辑密码", "編輯密碼", "パスワードを編集", "암호 편집", "עריכת סיסמה", "تعديل كلمة المرور", "पासवर्ड संपादित करें", "Sửa mật khẩu", "แก้ไขรหัสผ่าน", "Ubah kata sandi"},
+   };
+-  unsigned i=1; for(unsigned n=0;n<14;++n) if(lang==codes[n]) { i=n; break; }
++  unsigned i=1; for(unsigned n=0;n<sizeof(codes)/sizeof(codes[0]);++n) if(lang==codes[n]) { i=n; break; }
+   return labels[static_cast<unsigned>(key)][i];
+ }
+ }
+diff --git a/vncviewer/PlcConnectionText.h b/vncviewer/PlcConnectionText.h
+--- a/vncviewer/PlcConnectionText.h
++++ b/vncviewer/PlcConnectionText.h
+@@ -5,32 +5,35 @@
+ #include <string>
+ namespace plc {
+ enum class LossReason { None, Transport, LocalLink, TcpTimeout, TcpFailed, HandshakeTimeout, FrameTimeout, PeerClosed, Codec, Paused };
+-enum class ConnectionText { Transport, LocalLink, TcpTimeout, TcpFailed, HandshakeTimeout, FrameTimeout, PeerClosed, Codec, Paused, Tcp, Handshake, Frame, Cancel, Fit, Auto, Manual, ViewOnly, Control, Retry, Updates };
++enum class ConnectionText { Transport, LocalLink, TcpTimeout, TcpFailed, HandshakeTimeout, FrameTimeout, PeerClosed, Codec, Paused, Tcp, Handshake, Frame, Cancel, Fit, Auto, Manual, ViewOnly, Control, Retry, Updates, HmiSettings, SaveFailed, SessionEnded };
+ inline const char* connectionText(const std::string& lang, ConnectionText key) {
+-  static const char* codes[]={"hr","en","de","fr","es","pt","pl","sl","it","cs","tr","ru","nl","hu"};
+-  static const char* const labels[][14]={
+-    {"Prekinut mrežni prijenos", "Network transport lost", "Netzwerkverbindung verloren", "Transport réseau interrompu", "Transporte de red interrumpido", "Transporte de rede interrompido", "Utracono transport sieciowy", "Omrežna povezava prekinjena", "Trasporto di rete interrotto", "Síťové spojení přerušeno", "Ağ aktarımı kesildi", "Сетевое соединение прервано", "Netwerktransport verbroken", "Hálózati kapcsolat megszakadt"}, // Transport
+-    {"Lokalno mrežno sučelje je nedostupno", "Local network interface unavailable", "Lokale Netzwerkschnittstelle nicht verfügbar", "Interface réseau locale indisponible", "Interfaz de red local no disponible", "Interface de rede local indisponível", "Lokalny interfejs sieciowy niedostępny", "Lokalni omrežni vmesnik ni na voljo", "Interfaccia di rete locale non disponibile", "Místní síťové rozhraní nedostupné", "Yerel ağ arayüzü kullanılamıyor", "Локальный сетевой интерфейс недоступен", "Lokale netwerkinterface niet beschikbaar", "Helyi hálózati interfész nem érhető el"}, // LocalLink
+-    {"Isteklo vrijeme TCP povezivanja", "TCP connection timed out", "TCP-Verbindungszeit abgelaufen", "Délai de connexion TCP dépassé", "Tiempo de conexión TCP agotado", "Tempo de ligação TCP esgotado", "Przekroczono czas połączenia TCP", "Čas povezave TCP je potekel", "Tempo di connessione TCP scaduto", "Vypršel čas připojení TCP", "TCP bağlantısı zaman aşımına uğradı", "Истекло время подключения TCP", "TCP-verbinding verlopen", "TCP-kapcsolat időtúllépése"}, // TcpTimeout
+-    {"TCP veza nije uspostavljena", "TCP connection failed", "TCP-Verbindung fehlgeschlagen", "Échec de connexion TCP", "Error de conexión TCP", "Falha na ligação TCP", "Nie udało się połączyć przez TCP", "Povezava TCP ni uspela", "Connessione TCP non riuscita", "Připojení TCP selhalo", "TCP bağlantısı başarısız", "Не удалось установить TCP-соединение", "TCP-verbinding mislukt", "Sikertelen TCP-kapcsolat"}, // TcpFailed
+-    {"Isteklo vrijeme RFB rukovanja", "RFB handshake timed out", "RFB-Handshake abgelaufen", "Délai de négociation RFB dépassé", "Tiempo de negociación RFB agotado", "Tempo de negociação RFB esgotado", "Przekroczono czas uzgadniania RFB", "Čas rokovanja RFB je potekel", "Tempo di negoziazione RFB scaduto", "Vypršel čas vyjednávání RFB", "RFB el sıkışması zaman aşımına uğradı", "Истекло время согласования RFB", "RFB-handshake verlopen", "RFB-kézfogás időtúllépése"}, // HandshakeTimeout
+-    {"Prva potpuna HMI slika nije stigla na vrijeme", "First complete HMI frame timed out", "Erstes vollständiges HMI-Bild ausgeblieben", "Première image HMI complète non reçue à temps", "No llegó la primera imagen HMI completa a tiempo", "Primeira imagem HMI completa não chegou a tempo", "Nie odebrano pełnej pierwszej klatki HMI", "Prva popolna slika HMI ni prispela pravočasno", "Prima immagine HMI completa non ricevuta in tempo", "První úplný snímek HMI nedorazil včas", "İlk tam HMI karesi zamanında gelmedi", "Первый полный кадр HMI не получен вовремя", "Eerste volledige HMI-beeld niet op tijd ontvangen", "Az első teljes HMI-kép nem érkezett meg időben"}, // FrameTimeout
+-    {"Udaljena strana zatvorila je prijenos", "Remote peer closed the stream", "Gegenstelle hat den Datenstrom geschlossen", "Le pair distant a fermé le flux", "El extremo remoto cerró el flujo", "O extremo remoto fechou o fluxo", "Zdalna strona zamknęła strumień", "Oddaljena stran je zaprla tok", "La parte remota ha chiuso il flusso", "Vzdálená strana uzavřela proud", "Uzak uç akışı kapattı", "Удалённая сторона закрыла поток", "Externe partij sloot de gegevensstroom", "A távoli fél lezárta az adatfolyamot"}, // PeerClosed
+-    {"H.264 dekodiranje nije uspjelo; koristi se kompatibilno kodiranje", "H.264 decoding failed; using compatible encodings", "H.264-Dekodierung fehlgeschlagen; kompatible Kodierung", "Décodage H.264 échoué ; encodage compatible", "Falló la decodificación H.264; codificación compatible", "Falha na descodificação H.264; codificação compatível", "Błąd dekodowania H.264; zgodne kodowanie", "Napaka dekodiranja H.264; združljivo kodiranje", "Decodifica H.264 fallita; codifica compatibile", "Dekódování H.264 selhalo; kompatibilní kódování", "H.264 çözme başarısız; uyumlu kodlama", "Ошибка декодирования H.264; совместимое кодирование", "H.264-decodering mislukt; compatibele codering", "H.264 dekódolási hiba; kompatibilis kódolás"}, // Codec
+-    {"Pauzirano na zahtjev korisnika", "Paused by user", "Vom Benutzer pausiert", "Mis en pause par utilisateur", "Pausado por el usuario", "Pausado pelo utilizador", "Wstrzymane przez użytkownika", "Uporabnik je začasno ustavil", "In pausa per scelta utente", "Pozastaveno uživatelem", "Kullanıcı tarafından duraklatıldı", "Приостановлено пользователем", "Gepauzeerd door gebruiker", "Felhasználó szüneteltette"}, // Paused
+-    {"Uspostavljanje TCP veze", "Establishing TCP connection", "TCP-Verbindung aufbauen", "Établissement de la connexion TCP", "Estableciendo conexión TCP", "A estabelecer ligação TCP", "Nawiązywanie połączenia TCP", "Vzpostavljanje povezave TCP", "Connessione TCP in corso", "Navazování TCP spojení", "TCP bağlantısı kuruluyor", "Установка TCP-соединения", "TCP-verbinding opzetten", "TCP-kapcsolat létrehozása"}, // Tcp
+-    {"RFB pregovaranje i provjera pristupa", "RFB negotiation and authentication", "RFB-Aushandlung und Anmeldung", "Négociation RFB et authentification", "Negociación RFB y autenticación", "Negociação RFB e autenticação", "Uzgadnianie RFB i uwierzytelnianie", "Dogovarjanje RFB in overjanje", "Negoziazione RFB e autenticazione", "Vyjednávání RFB a ověření", "RFB görüşmesi ve kimlik doğrulama", "Согласование RFB и аутентификация", "RFB-onderhandeling en authenticatie", "RFB-egyeztetés és hitelesítés"}, // Handshake
+-    {"Čekanje prve potpune HMI slike", "Waiting for first complete HMI frame", "Warten auf erstes vollständiges HMI-Bild", "Attente de la première image HMI complète", "Esperando primera imagen HMI completa", "A aguardar primeira imagem HMI completa", "Oczekiwanie na pierwszą pełną klatkę HMI", "Čakanje na prvo popolno sliko HMI", "Attesa della prima immagine HMI completa", "Čekání na první úplný snímek HMI", "İlk tam HMI karesi bekleniyor", "Ожидание первого полного кадра HMI", "Wachten op eerste volledige HMI-beeld", "Várakozás az első teljes HMI-képre"}, // Frame
+-    {"Odustani", "Cancel", "Abbrechen", "Annuler", "Cancelar", "Cancelar", "Anuluj", "Prekliči", "Annulla", "Zrušit", "İptal", "Отмена", "Annuleren", "Mégse"}, // Cancel
+-    {"Prilagodi prozoru", "Fit to window", "Ans Fenster anpassen", "Adapter à la fenêtre", "Ajustar a ventana", "Ajustar à janela", "Dopasuj do okna", "Prilagodi oknu", "Adatta alla finestra", "Přizpůsobit oknu", "Pencereye sığdır", "По размеру окна", "Aan venster aanpassen", "Ablakhoz igazítás"}, // Fit
+-    {"Automatsko kodiranje", "Automatic encoding", "Automatische Kodierung", "Encodage automatique", "Codificación automática", "Codificação automática", "Kodowanie automatyczne", "Samodejno kodiranje", "Codifica automatica", "Automatické kódování", "Otomatik kodlama", "Автоматическое кодирование", "Automatische codering", "Automatikus kódolás"}, // Auto
+-    {"Ručno kodiranje", "Manual encoding", "Manuelle Kodierung", "Encodage manuel", "Codificación manual", "Codificação manual", "Kodowanie ręczne", "Ročno kodiranje", "Codifica manuale", "Ruční kódování", "Elle kodlama", "Ручное кодирование", "Handmatige codering", "Kézi kódolás"}, // Manual
+-    {"Samo pregled", "View only", "Nur Ansicht", "Lecture seule", "Solo vista", "Só visualização", "Tylko podgląd", "Samo ogled", "Sola visualizzazione", "Pouze zobrazení", "Yalnızca görüntüleme", "Только просмотр", "Alleen bekijken", "Csak megtekintés"}, // ViewOnly
+-    {"Upravljanje omogućeno", "Control enabled", "Steuerung erlaubt", "Contrôle activé", "Control habilitado", "Controlo ativo", "Sterowanie włączone", "Upravljanje omogočeno", "Controllo abilitato", "Ovládání povoleno", "Kontrol etkin", "Управление разрешено", "Bediening toegestaan", "Vezérlés engedélyezve"}, // Control
+-    {"Automatsko ponovno povezivanje", "Automatic reconnection", "Automatische Wiederverbindung", "Reconnexion automatique", "Reconexión automática", "Reconexão automática", "Automatyczne ponowne łączenie", "Samodejno ponovno povezovanje", "Riconnessione automatica", "Automatické opětovné připojení", "Otomatik yeniden bağlanma", "Автопереподключение", "Automatisch opnieuw verbinden", "Automatikus újracsatlakozás"}, // Retry
+-    {"Primljena ažuriranja slike", "Received framebuffer updates", "Empfangene Bildaktualisierungen", "Mises à jour image reçues", "Actualizaciones de imagen recibidas", "Atualizações de imagem recebidas", "Odebrane aktualizacje obrazu", "Prejete posodobitve slike", "Aggiornamenti immagine ricevuti", "Přijaté aktualizace obrazu", "Alınan görüntü güncellemeleri", "Получено обновлений изображения", "Ontvangen beeldupdates", "Fogadott képfrissítések"}, // Updates
++  static const char* codes[]={"hr","en","de","fr","es","pt","pl","sl","it","cs","tr","ru","nl","hu","zh-CN","zh-TW","ja","ko","he","ar","hi","vi","th","id"};
++  static const char* const labels[][24]={
++    {"Prekinut mrežni prijenos", "Network transport lost", "Netzwerkverbindung verloren", "Transport réseau interrompu", "Transporte de red interrumpido", "Transporte de rede interrompido", "Utracono transport sieciowy", "Omrežna povezava prekinjena", "Trasporto di rete interrotto", "Síťové spojení přerušeno", "Ağ aktarımı kesildi", "Сетевое соединение прервано", "Netwerktransport verbroken", "Hálózati kapcsolat megszakadt", "网络传输中断", "網路傳輸中斷", "ネットワーク通信が切断されました", "네트워크 전송이 끊겼습니다", "תקשורת הרשת נותקה", "انقطع نقل البيانات عبر الشبكة", "नेटवर्क संचार टूट गया", "Mất kết nối mạng", "การสื่อสารเครือข่ายขาดหาย", "Transmisi jaringan terputus"}, // Transport
++    {"Lokalno mrežno sučelje je nedostupno", "Local network interface unavailable", "Lokale Netzwerkschnittstelle nicht verfügbar", "Interface réseau locale indisponible", "Interfaz de red local no disponible", "Interface de rede local indisponível", "Lokalny interfejs sieciowy niedostępny", "Lokalni omrežni vmesnik ni na voljo", "Interfaccia di rete locale non disponibile", "Místní síťové rozhraní nedostupné", "Yerel ağ arayüzü kullanılamıyor", "Локальный сетевой интерфейс недоступен", "Lokale netwerkinterface niet beschikbaar", "Helyi hálózati interfész nem érhető el", "本地网络接口不可用", "本機網路介面無法使用", "ローカルネットワークインターフェイスが利用できません", "로컬 네트워크 인터페이스를 사용할 수 없습니다", "ממשק הרשת המקומי אינו זמין", "واجهة الشبكة المحلية غير متاحة", "स्थानीय नेटवर्क इंटरफ़ेस उपलब्ध नहीं है", "Giao diện mạng cục bộ không khả dụng", "อินเทอร์เฟซเครือข่ายภายในไม่พร้อมใช้งาน", "Antarmuka jaringan lokal tidak tersedia"}, // LocalLink
++    {"Isteklo vrijeme TCP povezivanja", "TCP connection timed out", "TCP-Verbindungszeit abgelaufen", "Délai de connexion TCP dépassé", "Tiempo de conexión TCP agotado", "Tempo de ligação TCP esgotado", "Przekroczono czas połączenia TCP", "Čas povezave TCP je potekel", "Tempo di connessione TCP scaduto", "Vypršel čas připojení TCP", "TCP bağlantısı zaman aşımına uğradı", "Истекло время подключения TCP", "TCP-verbinding verlopen", "TCP-kapcsolat időtúllépése", "TCP 连接超时", "TCP 連線逾時", "TCP 接続がタイムアウトしました", "TCP 연결 시간 초과", "תם הזמן לחיבור TCP", "انتهت مهلة اتصال TCP", "TCP कनेक्शन का समय समाप्त", "Hết thời gian kết nối TCP", "หมดเวลาการเชื่อมต่อ TCP", "Waktu koneksi TCP habis"}, // TcpTimeout
++    {"TCP veza nije uspostavljena", "TCP connection failed", "TCP-Verbindung fehlgeschlagen", "Échec de connexion TCP", "Error de conexión TCP", "Falha na ligação TCP", "Nie udało się połączyć przez TCP", "Povezava TCP ni uspela", "Connessione TCP non riuscita", "Připojení TCP selhalo", "TCP bağlantısı başarısız", "Не удалось установить TCP-соединение", "TCP-verbinding mislukt", "Sikertelen TCP-kapcsolat", "TCP 连接失败", "TCP 連線失敗", "TCP 接続に失敗しました", "TCP 연결 실패", "חיבור TCP נכשל", "فشل اتصال TCP", "TCP कनेक्शन विफल", "Kết nối TCP thất bại", "การเชื่อมต่อ TCP ล้มเหลว", "Koneksi TCP gagal"}, // TcpFailed
++    {"Isteklo vrijeme RFB rukovanja", "RFB handshake timed out", "RFB-Handshake abgelaufen", "Délai de négociation RFB dépassé", "Tiempo de negociación RFB agotado", "Tempo de negociação RFB esgotado", "Przekroczono czas uzgadniania RFB", "Čas rokovanja RFB je potekel", "Tempo di negoziazione RFB scaduto", "Vypršel čas vyjednávání RFB", "RFB el sıkışması zaman aşımına uğradı", "Истекло время согласования RFB", "RFB-handshake verlopen", "RFB-kézfogás időtúllépése", "RFB 握手超时", "RFB 交握逾時", "RFB ハンドシェイクがタイムアウトしました", "RFB 핸드셰이크 시간 초과", "תם הזמן ללחיצת היד של RFB", "انتهت مهلة مصافحة RFB", "RFB हैंडशेक का समय समाप्त", "Hết thời gian bắt tay RFB", "หมดเวลาการจับมือ RFB", "Waktu handshake RFB habis"}, // HandshakeTimeout
++    {"Prva potpuna HMI slika nije stigla na vrijeme", "First complete HMI frame timed out", "Erstes vollständiges HMI-Bild ausgeblieben", "Première image HMI complète non reçue à temps", "No llegó la primera imagen HMI completa a tiempo", "Primeira imagem HMI completa não chegou a tempo", "Nie odebrano pełnej pierwszej klatki HMI", "Prva popolna slika HMI ni prispela pravočasno", "Prima immagine HMI completa non ricevuta in tempo", "První úplný snímek HMI nedorazil včas", "İlk tam HMI karesi zamanında gelmedi", "Первый полный кадр HMI не получен вовремя", "Eerste volledige HMI-beeld niet op tijd ontvangen", "Az első teljes HMI-kép nem érkezett meg időben", "首个完整 HMI 帧超时", "第一個完整 HMI 畫面逾時", "最初の完全な HMI フレームがタイムアウトしました", "첫 번째 완전한 HMI 프레임 시간 초과", "תם הזמן לקבלת תמונת HMI מלאה ראשונה", "انتهت مهلة أول إطار HMI كامل", "पहले पूर्ण HMI फ्रेम का समय समाप्त", "Hết thời gian chờ khung HMI đầy đủ đầu tiên", "หมดเวลารอเฟรม HMI ที่สมบูรณ์เฟรมแรก", "Waktu tunggu bingkai HMI lengkap pertama habis"}, // FrameTimeout
++    {"Udaljena strana zatvorila je prijenos", "Remote peer closed the stream", "Gegenstelle hat den Datenstrom geschlossen", "Le pair distant a fermé le flux", "El extremo remoto cerró el flujo", "O extremo remoto fechou o fluxo", "Zdalna strona zamknęła strumień", "Oddaljena stran je zaprla tok", "La parte remota ha chiuso il flusso", "Vzdálená strana uzavřela proud", "Uzak uç akışı kapattı", "Удалённая сторона закрыла поток", "Externe partij sloot de gegevensstroom", "A távoli fél lezárta az adatfolyamot", "远端关闭了数据流", "遠端關閉了資料串流", "リモート側がストリームを閉じました", "원격 측이 스트림을 닫았습니다", "הצד המרוחק סגר את הזרם", "أغلق الطرف البعيد تدفق البيانات", "दूरस्थ पक्ष ने स्ट्रीम बंद की", "Đầu bên kia đã đóng luồng dữ liệu", "ปลายทางปิดสตรีมข้อมูล", "Pihak jarak jauh menutup aliran data"}, // PeerClosed
++    {"H.264 dekodiranje nije uspjelo; koristi se kompatibilno kodiranje", "H.264 decoding failed; using compatible encodings", "H.264-Dekodierung fehlgeschlagen; kompatible Kodierung", "Décodage H.264 échoué ; encodage compatible", "Falló la decodificación H.264; codificación compatible", "Falha na descodificação H.264; codificação compatível", "Błąd dekodowania H.264; zgodne kodowanie", "Napaka dekodiranja H.264; združljivo kodiranje", "Decodifica H.264 fallita; codifica compatibile", "Dekódování H.264 selhalo; kompatibilní kódování", "H.264 çözme başarısız; uyumlu kodlama", "Ошибка декодирования H.264; совместимое кодирование", "H.264-decodering mislukt; compatibele codering", "H.264 dekódolási hiba; kompatibilis kódolás", "H.264 解码失败；使用兼容编码", "H.264 解碼失敗；使用相容編碼", "H.264 のデコードに失敗しました。互換エンコードを使用します", "H.264 디코딩 실패, 호환 인코딩 사용", "פענוח H.264 נכשל; נעשה שימוש בקידוד תואם", "فشل فك ترميز H.264؛ يُستخدم ترميز متوافق", "H.264 डिकोडिंग विफल; संगत एन्कोडिंग उपयोग में है", "Giải mã H.264 thất bại; dùng mã hóa tương thích", "การถอดรหัส H.264 ล้มเหลว กำลังใช้การเข้ารหัสที่เข้ากันได้", "Dekode H.264 gagal; memakai enkode yang kompatibel"}, // Codec
++    {"Pauzirano na zahtjev korisnika", "Paused by user", "Vom Benutzer pausiert", "Mis en pause par utilisateur", "Pausado por el usuario", "Pausado pelo utilizador", "Wstrzymane przez użytkownika", "Uporabnik je začasno ustavil", "In pausa per scelta utente", "Pozastaveno uživatelem", "Kullanıcı tarafından duraklatıldı", "Приостановлено пользователем", "Gepauzeerd door gebruiker", "Felhasználó szüneteltette", "用户已暂停", "使用者已暫停", "ユーザーによる一時停止", "사용자가 일시 중지함", "הושהה על ידי המשתמש", "أوقف المستخدم مؤقتًا", "उपयोगकर्ता ने रोका", "Người dùng đã tạm dừng", "ผู้ใช้หยุดชั่วคราว", "Dijeda oleh pengguna"}, // Paused
++    {"Uspostavljanje TCP veze", "Establishing TCP connection", "TCP-Verbindung aufbauen", "Établissement de la connexion TCP", "Estableciendo conexión TCP", "A estabelecer ligação TCP", "Nawiązywanie połączenia TCP", "Vzpostavljanje povezave TCP", "Connessione TCP in corso", "Navazování TCP spojení", "TCP bağlantısı kuruluyor", "Установка TCP-соединения", "TCP-verbinding opzetten", "TCP-kapcsolat létrehozása", "正在建立 TCP 连接", "正在建立 TCP 連線", "TCP 接続を確立中", "TCP 연결 설정 중", "מתבצע חיבור TCP", "جارٍ إنشاء اتصال TCP", "TCP कनेक्शन स्थापित हो रहा है", "Đang thiết lập kết nối TCP", "กำลังสร้างการเชื่อมต่อ TCP", "Membuat koneksi TCP"}, // Tcp
++    {"RFB pregovaranje i provjera pristupa", "RFB negotiation and authentication", "RFB-Aushandlung und Anmeldung", "Négociation RFB et authentification", "Negociación RFB y autenticación", "Negociação RFB e autenticação", "Uzgadnianie RFB i uwierzytelnianie", "Dogovarjanje RFB in overjanje", "Negoziazione RFB e autenticazione", "Vyjednávání RFB a ověření", "RFB görüşmesi ve kimlik doğrulama", "Согласование RFB и аутентификация", "RFB-onderhandeling en authenticatie", "RFB-egyeztetés és hitelesítés", "RFB 协商和身份验证", "RFB 協商與驗證", "RFB ネゴシエーションと認証", "RFB 협상 및 인증", "משא ומתן ואימות RFB", "تفاوض RFB والمصادقة", "RFB नेगोशिएशन और प्रमाणीकरण", "Thương lượng và xác thực RFB", "การเจรจาและยืนยันตัวตน RFB", "Negosiasi dan autentikasi RFB"}, // Handshake
++    {"Čekanje prve potpune HMI slike", "Waiting for first complete HMI frame", "Warten auf erstes vollständiges HMI-Bild", "Attente de la première image HMI complète", "Esperando primera imagen HMI completa", "A aguardar primeira imagem HMI completa", "Oczekiwanie na pierwszą pełną klatkę HMI", "Čakanje na prvo popolno sliko HMI", "Attesa della prima immagine HMI completa", "Čekání na první úplný snímek HMI", "İlk tam HMI karesi bekleniyor", "Ожидание первого полного кадра HMI", "Wachten op eerste volledige HMI-beeld", "Várakozás az első teljes HMI-képre", "等待首个完整 HMI 帧", "等待第一個完整 HMI 畫面", "最初の完全な HMI フレームを待機中", "첫 번째 완전한 HMI 프레임 대기 중", "ממתין לתמונת HMI מלאה ראשונה", "انتظار أول إطار HMI كامل", "पहले पूर्ण HMI फ्रेम की प्रतीक्षा", "Đang chờ khung HMI đầy đủ đầu tiên", "กำลังรอเฟรม HMI ที่สมบูรณ์เฟรมแรก", "Menunggu bingkai HMI lengkap pertama"}, // Frame
++    {"Odustani", "Cancel", "Abbrechen", "Annuler", "Cancelar", "Cancelar", "Anuluj", "Prekliči", "Annulla", "Zrušit", "İptal", "Отмена", "Annuleren", "Mégse", "取消", "取消", "キャンセル", "취소", "ביטול", "إلغاء", "रद्द करें", "Hủy", "ยกเลิก", "Batal"}, // Cancel
++    {"Prilagodi prozoru", "Fit to window", "Ans Fenster anpassen", "Adapter à la fenêtre", "Ajustar a ventana", "Ajustar à janela", "Dopasuj do okna", "Prilagodi oknu", "Adatta alla finestra", "Přizpůsobit oknu", "Pencereye sığdır", "По размеру окна", "Aan venster aanpassen", "Ablakhoz igazítás", "适应窗口", "符合視窗大小", "ウィンドウに合わせる", "창에 맞춤", "התאמה לחלון", "ملاءمة النافذة", "विंडो में फ़िट करें", "Vừa với cửa sổ", "พอดีกับหน้าต่าง", "Sesuaikan dengan jendela"}, // Fit
++    {"Automatsko kodiranje", "Automatic encoding", "Automatische Kodierung", "Encodage automatique", "Codificación automática", "Codificação automática", "Kodowanie automatyczne", "Samodejno kodiranje", "Codifica automatica", "Automatické kódování", "Otomatik kodlama", "Автоматическое кодирование", "Automatische codering", "Automatikus kódolás", "自动编码", "自動編碼", "自動エンコード", "자동 인코딩", "קידוד אוטומטי", "ترميز تلقائي", "स्वचालित एन्कोडिंग", "Mã hóa tự động", "การเข้ารหัสอัตโนมัติ", "Enkode otomatis"}, // Auto
++    {"Ručno kodiranje", "Manual encoding", "Manuelle Kodierung", "Encodage manuel", "Codificación manual", "Codificação manual", "Kodowanie ręczne", "Ročno kodiranje", "Codifica manuale", "Ruční kódování", "Elle kodlama", "Ручное кодирование", "Handmatige codering", "Kézi kódolás", "手动编码", "手動編碼", "手動エンコード", "수동 인코딩", "קידוד ידני", "ترميز يدوي", "मैन्युअल एन्कोडिंग", "Mã hóa thủ công", "การเข้ารหัสด้วยตนเอง", "Enkode manual"}, // Manual
++    {"Samo pregled", "View only", "Nur Ansicht", "Lecture seule", "Solo vista", "Só visualização", "Tylko podgląd", "Samo ogled", "Sola visualizzazione", "Pouze zobrazení", "Yalnızca görüntüleme", "Только просмотр", "Alleen bekijken", "Csak megtekintés", "仅查看", "僅檢視", "表示のみ", "보기 전용", "צפייה בלבד", "عرض فقط", "केवल देखें", "Chỉ xem", "ดูอย่างเดียว", "Hanya lihat"}, // ViewOnly
++    {"Upravljanje omogućeno", "Control enabled", "Steuerung erlaubt", "Contrôle activé", "Control habilitado", "Controlo ativo", "Sterowanie włączone", "Upravljanje omogočeno", "Controllo abilitato", "Ovládání povoleno", "Kontrol etkin", "Управление разрешено", "Bediening toegestaan", "Vezérlés engedélyezve", "控制已启用", "已啟用控制", "操作可能", "제어 활성화", "שליטה מופעלת", "التحكم ممكّن", "नियंत्रण सक्षम", "Đã bật điều khiển", "เปิดใช้งานการควบคุม", "Kontrol diaktifkan"}, // Control
++    {"Automatsko ponovno povezivanje", "Automatic reconnection", "Automatische Wiederverbindung", "Reconnexion automatique", "Reconexión automática", "Reconexão automática", "Automatyczne ponowne łączenie", "Samodejno ponovno povezovanje", "Riconnessione automatica", "Automatické opětovné připojení", "Otomatik yeniden bağlanma", "Автопереподключение", "Automatisch opnieuw verbinden", "Automatikus újracsatlakozás", "自动重新连接", "自動重新連線", "自動再接続", "자동 재연결", "חיבור מחדש אוטומטי", "إعادة الاتصال تلقائيًا", "स्वचालित पुनः कनेक्शन", "Tự động kết nối lại", "เชื่อมต่อใหม่อัตโนมัติ", "Sambung ulang otomatis"}, // Retry
++    {"Primljena ažuriranja slike", "Received framebuffer updates", "Empfangene Bildaktualisierungen", "Mises à jour image reçues", "Actualizaciones de imagen recibidas", "Atualizações de imagem recebidas", "Odebrane aktualizacje obrazu", "Prejete posodobitve slike", "Aggiornamenti immagine ricevuti", "Přijaté aktualizace obrazu", "Alınan görüntü güncellemeleri", "Получено обновлений изображения", "Ontvangen beeldupdates", "Fogadott képfrissítések", "已接收图像更新", "已接收畫面更新", "受信した画面更新", "수신한 화면 갱신", "עדכוני תמונה שהתקבלו", "تحديثات الصورة المستلمة", "प्राप्त स्क्रीन अपडेट", "Đã nhận cập nhật hình ảnh", "ได้รับการอัปเดตภาพ", "Pembaruan gambar diterima"}, // Updates
++    {"Postavke HMI-ja", "Z-Passage - HMI settings", "HMI-Einstellungen", "Paramètres HMI", "Ajustes HMI", "Definições HMI", "Ustawienia HMI", "Nastavitve HMI", "Impostazioni HMI", "Nastavení HMI", "HMI ayarları", "Настройки HMI", "HMI-instellingen", "HMI-beállítások", "HMI 设置", "HMI 設定", "HMI 設定", "HMI 설정", "הגדרות HMI", "إعدادات HMI", "HMI सेटिंग्स", "Cài đặt HMI", "การตั้งค่า HMI", "Pengaturan HMI"}, // HmiSettings
++    {"Spremanje postavke nije potvrđeno.", "Setting could not be saved.", "Einstellung konnte nicht gespeichert werden.", "Impossible d’enregistrer le paramètre.", "No se pudo guardar el ajuste.", "Não foi possível guardar a definição.", "Nie można zapisać ustawienia.", "Nastavitve ni bilo mogoče shraniti.", "Impossibile salvare l’impostazione.", "Nastavení nebylo možné uložit.", "Ayar kaydedilemedi.", "Не удалось сохранить настройку.", "Instelling kon niet worden opgeslagen.", "A beállítás nem menthető.", "无法保存设置。", "無法儲存設定。", "設定を保存できませんでした。", "설정을 저장할 수 없습니다.", "לא ניתן לשמור את ההגדרה.", "تعذر حفظ الإعداد.", "सेटिंग सहेजी नहीं जा सकी।", "Không thể lưu cài đặt.", "ไม่สามารถบันทึกการตั้งค่าได้", "Pengaturan tidak dapat disimpan."}, // SaveFailed
++    {"Sesija završena.", "Session ended.", "Sitzung beendet.", "Session terminée.", "Sesión finalizada.", "Sessão terminada.", "Sesja zakończona.", "Seja končana.", "Sessione terminata.", "Relace ukončena.", "Oturum sona erdi.", "Сеанс завершён.", "Sessie beëindigd.", "A munkamenet véget ért.", "会话已结束。", "工作階段已結束。", "セッションが終了しました。", "세션이 종료되었습니다.", "ההפעלה הסתיימה.", "انتهت الجلسة.", "सत्र समाप्त हुआ।", "Phiên đã kết thúc.", "เซสชันสิ้นสุดแล้ว", "Sesi berakhir."}, // SessionEnded
+   };
+-  unsigned i=1; for(unsigned n=0;n<14;++n) if(lang==codes[n]) {i=n; break;}
++  unsigned i=1; for(unsigned n=0;n<sizeof(codes)/sizeof(codes[0]);++n) if(lang==codes[n]) {i=n; break;}
+   return labels[static_cast<unsigned>(key)][i];
+ }
+ inline const char* lossText(const std::string& lang, LossReason reason) {
+diff --git a/vncviewer/PlcMenuText.h b/vncviewer/PlcMenuText.h
+--- a/vncviewer/PlcMenuText.h
++++ b/vncviewer/PlcMenuText.h
+@@ -22,6 +22,16 @@
+     {"ru",L"Вид",L"Соединение",L"Настройки",L"Подогнать под окно",L"Полный экран (F11)",L"Обновить экран",L"Сведения о соединении",L"Закрыть HMI",L"Открыть настройки HMI",L"Локальное меню (F8)",L"Не удалось открыть настройки HMI.",L"Настройки сохранены.",L"Закрепить панель инструментов"},
+     {"nl",L"Beeld",L"Verbinding",L"Instellingen",L"Aanpassen aan venster",L"Volledig scherm (F11)",L"Scherm vernieuwen",L"Verbindingsinformatie",L"HMI sluiten",L"HMI-instellingen openen",L"Lokaal menu (F8)",L"HMI-instellingen kunnen niet worden geopend.",L"Instellingen opgeslagen.",L"Werkbalk vastzetten"},
+     {"hu",L"Nézet",L"Kapcsolat",L"Beállítások",L"Ablakhoz igazítás",L"Teljes képernyő (F11)",L"Képernyő frissítése",L"Kapcsolati információk",L"HMI bezárása",L"HMI-beállítások megnyitása",L"Helyi menü (F8)",L"A HMI-beállítások nem nyithatók meg.",L"Beállítások mentve.",L"Eszköztár rögzítése"},
++    {"zh-CN",L"视图",L"连接",L"设置",L"适应窗口",L"全屏 (F11)",L"刷新屏幕",L"连接信息",L"关闭 HMI",L"打开 HMI 设置",L"本地菜单 (F8)",L"无法打开 HMI 设置。",L"保存的设置更改适用于新会话。",L"固定工具栏"},
++    {"zh-TW",L"檢視",L"連線",L"設定",L"符合視窗大小",L"全螢幕 (F11)",L"重新整理畫面",L"連線資訊",L"關閉 HMI",L"開啟 HMI 設定",L"本機選單 (F8)",L"無法開啟 HMI 設定。",L"儲存的設定變更適用於新工作階段。",L"固定工具列"},
++    {"ja",L"表示",L"接続",L"設定",L"ウィンドウに合わせる",L"全画面 (F11)",L"画面を更新",L"接続情報",L"HMI を閉じる",L"HMI 設定を開く",L"ローカルメニュー (F8)",L"HMI 設定を開けません。",L"保存した設定の変更は新しいセッションに適用されます。",L"ツールバーを固定"},
++    {"ko",L"보기",L"연결",L"설정",L"창에 맞춤",L"전체 화면 (F11)",L"화면 새로 고침",L"연결 정보",L"HMI 닫기",L"HMI 설정 열기",L"로컬 메뉴 (F8)",L"HMI 설정을 열 수 없습니다.",L"저장한 설정 변경은 새 세션에 적용됩니다.",L"도구 모음 고정"},
++    {"he",L"תצוגה",L"חיבור",L"הגדרות",L"התאמה לחלון",L"מסך מלא (F11)",L"רענון מסך",L"פרטי חיבור",L"סגירת HMI",L"פתיחת הגדרות HMI",L"תפריט מקומי (F8)",L"לא ניתן לפתוח את הגדרות HMI.",L"שינויים בהגדרות השמורות חלים על הפעלות חדשות.",L"הצמדת סרגל כלים"},
++    {"ar",L"عرض",L"اتصال",L"الإعدادات",L"ملاءمة النافذة",L"ملء الشاشة (F11)",L"تحديث الشاشة",L"معلومات الاتصال",L"إغلاق HMI",L"فتح إعدادات HMI",L"القائمة المحلية (F8)",L"تعذر فتح إعدادات HMI.",L"تطبق تغييرات الإعدادات المحفوظة على الجلسات الجديدة.",L"تثبيت شريط الأدوات"},
++    {"hi",L"दृश्य",L"कनेक्शन",L"सेटिंग्स",L"विंडो में फ़िट करें",L"पूर्ण स्क्रीन (F11)",L"स्क्रीन रीफ़्रेश करें",L"कनेक्शन जानकारी",L"HMI बंद करें",L"HMI सेटिंग्स खोलें",L"स्थानीय मेनू (F8)",L"HMI सेटिंग्स नहीं खुल सकीं।",L"सहेजी गई सेटिंग्स के परिवर्तन नए सत्रों पर लागू होते हैं।",L"टूलबार पिन करें"},
++    {"vi",L"Hiển thị",L"Kết nối",L"Cài đặt",L"Vừa với cửa sổ",L"Toàn màn hình (F11)",L"Làm mới màn hình",L"Thông tin kết nối",L"Đóng HMI",L"Mở cài đặt HMI",L"Menu cục bộ (F8)",L"Không thể mở cài đặt HMI.",L"Thay đổi cài đặt đã lưu áp dụng cho phiên mới.",L"Ghim thanh công cụ"},
++    {"th",L"มุมมอง",L"การเชื่อมต่อ",L"การตั้งค่า",L"พอดีกับหน้าต่าง",L"เต็มหน้าจอ (F11)",L"รีเฟรชหน้าจอ",L"ข้อมูลการเชื่อมต่อ",L"ปิด HMI",L"เปิดการตั้งค่า HMI",L"เมนูภายใน (F8)",L"ไม่สามารถเปิดการตั้งค่า HMI ได้",L"การเปลี่ยนแปลงการตั้งค่าที่บันทึกมีผลกับเซสชันใหม่",L"ปักหมุดแถบเครื่องมือ"},
++    {"id",L"Tampilan",L"Koneksi",L"Pengaturan",L"Sesuaikan dengan jendela",L"Layar penuh (F11)",L"Segarkan layar",L"Informasi koneksi",L"Tutup HMI",L"Buka pengaturan HMI",L"Menu lokal (F8)",L"Tidak dapat membuka pengaturan HMI.",L"Perubahan pengaturan tersimpan berlaku untuk sesi baru.",L"Sematkan bilah alat"},
+   };
+   for (const auto& t : labels) if (lang == t.lang) return t;
+   return labels[0];
+diff --git a/vncviewer/PlcNativeDialog.h b/vncviewer/PlcNativeDialog.h
+--- a/vncviewer/PlcNativeDialog.h
++++ b/vncviewer/PlcNativeDialog.h
+@@ -3,6 +3,8 @@
+ // GPL-2.0-or-later. Windows-native dialogs for the dedicated PLC engine.
+ #pragma once
+ #include <windows.h>
++#include <commctrl.h>
++#include "PlcAuthText.h"
+ #include <string>
+ namespace plc {
+ inline std::wstring dialogWide(const char* value) {
+@@ -20,4 +22,28 @@
+   if(text.empty()) return 0; // fail closed rather than show a blank trust prompt
+   return MessageBoxW(owner,text.c_str(),caption.c_str(),flags);
+ }
++// Return 0=cancel, 1=retry, 2=edit; -1 means native dialog unavailable.
++// No server-controlled text or credential is passed to the dialog.
++inline int nativeAuthFailure(HWND owner,const std::string& lang) {
++  using A=AuthText;
++  using DialogProc=HRESULT (WINAPI*)(const TASKDIALOGCONFIG*,int*,int*,BOOL*);
++  HMODULE module=GetModuleHandleW(L"comctl32.dll");
++  auto proc=module?reinterpret_cast<DialogProc>(GetProcAddress(module,"TaskDialogIndirect")):nullptr;
++  if(!proc)return -1;
++  const auto title=dialogWide(authText(lang,A::FailedTitle));
++  const auto body=dialogWide(authText(lang,A::Failed));
++  const auto cancel=dialogWide(authText(lang,A::Cancel));
++  const auto retry=dialogWide(authText(lang,A::Retry));
++  const auto edit=dialogWide(authText(lang,A::Edit));
++  if(title.empty()||body.empty()||cancel.empty()||retry.empty()||edit.empty())return -1;
++  const TASKDIALOG_BUTTON buttons[]={{100,cancel.c_str()},{101,retry.c_str()},{102,edit.c_str()}};
++  TASKDIALOGCONFIG cfg={};cfg.cbSize=sizeof(cfg);cfg.hwndParent=owner;
++  cfg.dwFlags=static_cast<TASKDIALOG_FLAGS>(TDF_ALLOW_DIALOG_CANCELLATION|TDF_POSITION_RELATIVE_TO_WINDOW);
++  if(lang=="he"||lang=="ar")cfg.dwFlags=static_cast<TASKDIALOG_FLAGS>(cfg.dwFlags|TDF_RTL_LAYOUT);
++  cfg.pszWindowTitle=L"Z-Passage HMI";cfg.pszMainInstruction=title.c_str();cfg.pszContent=body.c_str();
++  cfg.pszMainIcon=TD_WARNING_ICON;cfg.cButtons=3;cfg.pButtons=buttons;cfg.nDefaultButton=100;
++  int selected=0;
++  if(FAILED(proc(&cfg,&selected,nullptr,nullptr)))return -1;
++  return selected==101?1:selected==102?2:0;
+ }
++}
+diff --git a/vncviewer/PlcRetryText.h b/vncviewer/PlcRetryText.h
+--- a/vncviewer/PlcRetryText.h
++++ b/vncviewer/PlcRetryText.h
+@@ -6,24 +6,24 @@
+ namespace plc {
+ enum class RetryText { Lost, Attempt, Next, Pause, Resume, Now, Stopped, Used, Unavailable, Restart, Paused, Connecting, Disabled, Seconds };
+ inline const char* retryText(const std::string& lang, RetryText key) {
+-  static const char* codes[]={"hr","en","de","fr","es","pt","pl","sl","it","cs","tr","ru","nl","hu"};
+-  static const char* const texts[][14]={
+-    { "Veza je prekinuta", "Connection lost", "Verbindung getrennt", "Connexion interrompue", "Conexión perdida", "Ligação interrompida", "Utracono połączenie", "Povezava je prekinjena", "Connessione interrotta", "Spojení přerušeno", "Bağlantı kesildi", "Соединение прервано", "Verbinding verbroken", "A kapcsolat megszakadt" }, // Lost
+-    { "Pokušaj", "Attempt", "Versuch", "Tentative", "Intento", "Tentativa", "Próba", "Poskus", "Tentativo", "Pokus", "Deneme", "Попытка", "Poging", "Próbálkozás" }, // Attempt
+-    { "Do sljedećeg pokušaja povezivanja", "Until next connection attempt", "Bis zum nächsten Verbindungsversuch", "Avant la prochaine tentative", "Hasta el siguiente intento", "Até à próxima tentativa", "Do następnej próby połączenia", "Do naslednjega poskusa", "Al prossimo tentativo", "Do dalšího pokusu", "Sonraki bağlantı denemesine", "До следующей попытки", "Tot volgende verbindingspoging", "A következő próbálkozásig" }, // Next
+-    { "Pauziraj", "Pause", "Pause", "Pause", "Pausar", "Pausar", "Wstrzymaj", "Premor", "Pausa", "Pozastavit", "Duraklat", "Пауза", "Pauzeren", "Szünet" }, // Pause
+-    { "Nastavi", "Resume", "Fortsetzen", "Reprendre", "Reanudar", "Retomar", "Wznów", "Nadaljuj", "Riprendi", "Pokračovat", "Sürdür", "Продолжить", "Hervatten", "Folytatás" }, // Resume
+-    { "Poveži se sada", "Connect now", "Jetzt verbinden", "Connecter maintenant", "Conectar ahora", "Ligar agora", "Połącz teraz", "Poveži zdaj", "Connetti ora", "Připojit nyní", "Şimdi bağlan", "Подключить сейчас", "Nu verbinden", "Csatlakozás most" }, // Now
+-    { "Povezivanje zaustavljeno", "Reconnection stopped", "Wiederverbindung gestoppt", "Reconnexion arrêtée", "Reconexión detenida", "Reconexão interrompida", "Ponowne łączenie zatrzymane", "Ponovno povezovanje ustavljeno", "Riconnessione arrestata", "Opětovné připojení zastaveno", "Yeniden bağlanma durduruldu", "Переподключение остановлено", "Opnieuw verbinden gestopt", "Újracsatlakozás leállítva" }, // Stopped
+-    { "Iskorišteno pokušaja", "Attempts used", "Verwendete Versuche", "Tentatives utilisées", "Intentos utilizados", "Tentativas utilizadas", "Wykorzystane próby", "Porabljeni poskusi", "Tentativi utilizzati", "Využité pokusy", "Kullanılan denemeler", "Использовано попыток", "Gebruikte pogingen", "Felhasznált próbálkozások" }, // Used
+-    { "PLC trenutačno nije dostupan.", "PLC is currently unavailable.", "PLC derzeit nicht erreichbar.", "PLC actuellement indisponible.", "PLC no disponible actualmente.", "PLC indisponível de momento.", "PLC jest obecnie niedostępny.", "PLC trenutno ni na voljo.", "PLC al momento non disponibile.", "PLC je nyní nedostupné.", "PLC şu anda erişilemiyor.", "ПЛК сейчас недоступен.", "PLC is momenteel niet bereikbaar.", "A PLC jelenleg nem elérhető." }, // Unavailable
+-    { "Ponovno pokreni povezivanje", "Restart connection", "Verbindung neu starten", "Relancer la connexion", "Reiniciar conexión", "Reiniciar ligação", "Ponów łączenie", "Znova zaženi povezovanje", "Riavvia connessione", "Znovu zahájit připojení", "Bağlantıyı yeniden başlat", "Возобновить подключение", "Verbinding opnieuw starten", "Kapcsolódás újraindítása" }, // Restart
+-    { "Povezivanje pauzirano", "Reconnection paused", "Wiederverbindung pausiert", "Reconnexion en pause", "Reconexión en pausa", "Reconexão em pausa", "Ponowne łączenie wstrzymane", "Povezovanje začasno ustavljeno", "Riconnessione in pausa", "Opětovné připojení pozastaveno", "Yeniden bağlanma duraklatıldı", "Переподключение приостановлено", "Opnieuw verbinden gepauzeerd", "Újracsatlakozás szünetel" }, // Paused
+-    { "Povezivanje s PLC-om…", "Connecting to PLC…", "Verbindung zum PLC…", "Connexion au PLC…", "Conectando al PLC…", "A ligar ao PLC…", "Łączenie z PLC…", "Povezovanje s PLC-jem…", "Connessione al PLC…", "Připojování k PLC…", "PLC’ye bağlanılıyor…", "Подключение к ПЛК…", "Verbinden met PLC…", "Kapcsolódás a PLC-hez…" }, // Connecting
+-    { "Automatsko povezivanje je isključeno.", "Automatic reconnection is off.", "Automatische Wiederverbindung aus.", "Reconnexion automatique désactivée.", "Reconexión automática desactivada.", "Reconexão automática desativada.", "Automatyczne ponowne łączenie wyłączone.", "Samodejno povezovanje je izklopljeno.", "Riconnessione automatica disattivata.", "Automatické připojení je vypnuté.", "Otomatik yeniden bağlanma kapalı.", "Автопереподключение отключено.", "Automatisch opnieuw verbinden is uit.", "Automatikus újracsatlakozás kikapcsolva." }, // Disabled
+-    { "s", "s", "s", "s", "s", "s", "s", "s", "s", "s", "sn", "с", "s", "mp" }, // Seconds
++  static const char* codes[]={"hr","en","de","fr","es","pt","pl","sl","it","cs","tr","ru","nl","hu","zh-CN","zh-TW","ja","ko","he","ar","hi","vi","th","id"};
++  static const char* const texts[][24]={
++    { "Veza je prekinuta", "Connection lost", "Verbindung getrennt", "Connexion interrompue", "Conexión perdida", "Ligação interrompida", "Utracono połączenie", "Povezava je prekinjena", "Connessione interrotta", "Spojení přerušeno", "Bağlantı kesildi", "Соединение прервано", "Verbinding verbroken", "A kapcsolat megszakadt", "连接中断", "連線中斷", "接続が切断されました", "연결이 끊겼습니다", "החיבור נותק", "انقطع الاتصال", "कनेक्शन टूट गया", "Mất kết nối", "การเชื่อมต่อขาดหาย", "Koneksi terputus" }, // Lost
++    { "Pokušaj", "Attempt", "Versuch", "Tentative", "Intento", "Tentativa", "Próba", "Poskus", "Tentativo", "Pokus", "Deneme", "Попытка", "Poging", "Próbálkozás", "尝试", "嘗試", "試行", "시도", "ניסיון", "محاولة", "प्रयास", "Lần thử", "ครั้งที่ลอง", "Percobaan" }, // Attempt
++    { "Do sljedećeg pokušaja povezivanja", "Until next connection attempt", "Bis zum nächsten Verbindungsversuch", "Avant la prochaine tentative", "Hasta el siguiente intento", "Até à próxima tentativa", "Do następnej próby połączenia", "Do naslednjega poskusa", "Al prossimo tentativo", "Do dalšího pokusu", "Sonraki bağlantı denemesine", "До следующей попытки", "Tot volgende verbindingspoging", "A következő próbálkozásig", "距下次连接尝试", "距下次連線嘗試", "次の接続試行まで", "다음 연결 시도까지", "עד ניסיון החיבור הבא", "حتى محاولة الاتصال التالية", "अगले कनेक्शन प्रयास तक", "Đến lần kết nối tiếp theo", "จนถึงการลองเชื่อมต่อครั้งถัดไป", "Hingga percobaan koneksi berikutnya" }, // Next
++    { "Pauziraj", "Pause", "Pause", "Pause", "Pausar", "Pausar", "Wstrzymaj", "Premor", "Pausa", "Pozastavit", "Duraklat", "Пауза", "Pauzeren", "Szünet", "暂停", "暫停", "一時停止", "일시 중지", "השהיה", "إيقاف مؤقت", "विराम", "Tạm dừng", "หยุดชั่วคราว", "Jeda" }, // Pause
++    { "Nastavi", "Resume", "Fortsetzen", "Reprendre", "Reanudar", "Retomar", "Wznów", "Nadaljuj", "Riprendi", "Pokračovat", "Sürdür", "Продолжить", "Hervatten", "Folytatás", "继续", "繼續", "再開", "재개", "המשך", "استئناف", "जारी रखें", "Tiếp tục", "ดำเนินการต่อ", "Lanjutkan" }, // Resume
++    { "Poveži se sada", "Connect now", "Jetzt verbinden", "Connecter maintenant", "Conectar ahora", "Ligar agora", "Połącz teraz", "Poveži zdaj", "Connetti ora", "Připojit nyní", "Şimdi bağlan", "Подключить сейчас", "Nu verbinden", "Csatlakozás most", "立即连接", "立即連線", "今すぐ接続", "지금 연결", "התחברות עכשיו", "اتصل الآن", "अभी कनेक्ट करें", "Kết nối ngay", "เชื่อมต่อตอนนี้", "Hubungkan sekarang" }, // Now
++    { "Povezivanje zaustavljeno", "Reconnection stopped", "Wiederverbindung gestoppt", "Reconnexion arrêtée", "Reconexión detenida", "Reconexão interrompida", "Ponowne łączenie zatrzymane", "Ponovno povezovanje ustavljeno", "Riconnessione arrestata", "Opětovné připojení zastaveno", "Yeniden bağlanma durduruldu", "Переподключение остановлено", "Opnieuw verbinden gestopt", "Újracsatlakozás leállítva", "重新连接已停止", "重新連線已停止", "再接続を停止しました", "재연결 중지됨", "החיבור מחדש הופסק", "توقفت إعادة الاتصال", "पुनः कनेक्शन रुका", "Đã dừng kết nối lại", "หยุดการเชื่อมต่อใหม่แล้ว", "Penyambungan ulang dihentikan" }, // Stopped
++    { "Iskorišteno pokušaja", "Attempts used", "Verwendete Versuche", "Tentatives utilisées", "Intentos utilizados", "Tentativas utilizadas", "Wykorzystane próby", "Porabljeni poskusi", "Tentativi utilizzati", "Využité pokusy", "Kullanılan denemeler", "Использовано попыток", "Gebruikte pogingen", "Felhasznált próbálkozások", "已用尝试次数", "已用嘗試次數", "試行済み回数", "사용한 시도 횟수", "ניסיונות שנוצלו", "المحاولات المستخدمة", "किए गए प्रयास", "Số lần đã thử", "จำนวนครั้งที่ลองแล้ว", "Percobaan yang digunakan" }, // Used
++    { "PLC trenutačno nije dostupan.", "PLC is currently unavailable.", "PLC derzeit nicht erreichbar.", "PLC actuellement indisponible.", "PLC no disponible actualmente.", "PLC indisponível de momento.", "PLC jest obecnie niedostępny.", "PLC trenutno ni na voljo.", "PLC al momento non disponibile.", "PLC je nyní nedostupné.", "PLC şu anda erişilemiyor.", "ПЛК сейчас недоступен.", "PLC is momenteel niet bereikbaar.", "A PLC jelenleg nem elérhető.", "PLC 当前不可用。", "PLC 目前無法使用。", "PLC は現在利用できません。", "현재 PLC를 사용할 수 없습니다.", "ה-PLC אינו זמין כרגע.", "PLC غير متاح حاليًا.", "PLC अभी उपलब्ध नहीं है।", "PLC hiện không khả dụng.", "ขณะนี้ PLC ไม่พร้อมใช้งาน", "PLC saat ini tidak tersedia." }, // Unavailable
++    { "Ponovno pokreni povezivanje", "Restart connection", "Verbindung neu starten", "Relancer la connexion", "Reiniciar conexión", "Reiniciar ligação", "Ponów łączenie", "Znova zaženi povezovanje", "Riavvia connessione", "Znovu zahájit připojení", "Bağlantıyı yeniden başlat", "Возобновить подключение", "Verbinding opnieuw starten", "Kapcsolódás újraindítása", "重新开始连接", "重新開始連線", "接続を再開", "연결 다시 시작", "התחלת החיבור מחדש", "إعادة بدء الاتصال", "कनेक्शन फिर शुरू करें", "Khởi động lại kết nối", "เริ่มเชื่อมต่อใหม่", "Mulai ulang koneksi" }, // Restart
++    { "Povezivanje pauzirano", "Reconnection paused", "Wiederverbindung pausiert", "Reconnexion en pause", "Reconexión en pausa", "Reconexão em pausa", "Ponowne łączenie wstrzymane", "Povezovanje začasno ustavljeno", "Riconnessione in pausa", "Opětovné připojení pozastaveno", "Yeniden bağlanma duraklatıldı", "Переподключение приостановлено", "Opnieuw verbinden gepauzeerd", "Újracsatlakozás szünetel", "重新连接已暂停", "重新連線已暫停", "再接続を一時停止", "재연결 일시 중지", "החיבור מחדש מושהה", "إعادة الاتصال متوقفة مؤقتًا", "पुनः कनेक्शन विराम में", "Tạm dừng kết nối lại", "หยุดการเชื่อมต่อใหม่ชั่วคราว", "Penyambungan ulang dijeda" }, // Paused
++    { "Povezivanje s PLC-om…", "Connecting to PLC…", "Verbindung zum PLC…", "Connexion au PLC…", "Conectando al PLC…", "A ligar ao PLC…", "Łączenie z PLC…", "Povezovanje s PLC-jem…", "Connessione al PLC…", "Připojování k PLC…", "PLC’ye bağlanılıyor…", "Подключение к ПЛК…", "Verbinden met PLC…", "Kapcsolódás a PLC-hez…", "正在连接 PLC…", "正在連線至 PLC…", "PLC に接続中…", "PLC 연결 중…", "מתבצע חיבור ל-PLC…", "جارٍ الاتصال بـ PLC…", "PLC से कनेक्ट हो रहा है…", "Đang kết nối PLC…", "กำลังเชื่อมต่อ PLC…", "Menghubungkan ke PLC…" }, // Connecting
++    { "Automatsko povezivanje je isključeno.", "Automatic reconnection is off.", "Automatische Wiederverbindung aus.", "Reconnexion automatique désactivée.", "Reconexión automática desactivada.", "Reconexão automática desativada.", "Automatyczne ponowne łączenie wyłączone.", "Samodejno povezovanje je izklopljeno.", "Riconnessione automatica disattivata.", "Automatické připojení je vypnuté.", "Otomatik yeniden bağlanma kapalı.", "Автопереподключение отключено.", "Automatisch opnieuw verbinden is uit.", "Automatikus újracsatlakozás kikapcsolva.", "自动重新连接已关闭。", "自動重新連線已關閉。", "自動再接続はオフです。", "자동 재연결이 꺼져 있습니다.", "חיבור מחדש אוטומטי כבוי.", "إعادة الاتصال التلقائية معطلة.", "स्वचालित पुनः कनेक्शन बंद है।", "Đã tắt tự động kết nối lại.", "ปิดการเชื่อมต่อใหม่อัตโนมัติอยู่", "Sambung ulang otomatis nonaktif." }, // Disabled
++    { "s", "s", "s", "s", "s", "s", "s", "s", "s", "s", "sn", "с", "s", "mp", "秒", "秒", "秒", "초", "ש׳", "ث", "से", "giây", "วินาที", "d" }, // Seconds
+   };
+-  unsigned i=1; for(unsigned n=0;n<14;++n) if(lang==codes[n]) {i=n; break;}
++  unsigned i=1; for(unsigned n=0;n<sizeof(codes)/sizeof(codes[0]);++n) if(lang==codes[n]) {i=n; break;}
+   return texts[static_cast<unsigned>(key)][i];
+ }
+ }
+diff --git a/vncviewer/vncviewer.cxx b/vncviewer/vncviewer.cxx
+--- a/vncviewer/vncviewer.cxx
++++ b/vncviewer/vncviewer.cxx
+@@ -52,6 +52,7 @@
+ #endif
+ 
+ #include <core/Exception.h>
++#include <rfb/Exception.h>
+ #include <core/Logger_stdio.h>
+ #include <core/LogWriter.h>
+ #include <core/Timer.h>
+@@ -89,8 +90,8 @@
+ #include "win32.h"
+ #include "PlcNativeDialog.h"
+ #include "PlcLiveSettings.h"
++#endif
+ #include "PlcAuthText.h"
+-#endif
+ 
+ static core::LogWriter vlog("main");
+ 
+@@ -226,7 +227,7 @@
+ 
+ void plc_auth_failed() {
+   authFailed=true;
+-  abort_connection("%s",plcText("Neuspješna prijava.","Authentication failed."));
++  abort_connection("%s",plc::authText(plcLanguage.getValueStr(),plc::AuthText::FailedTitle));
+ }
+ bool should_disconnect()
+ {
+@@ -408,6 +409,16 @@
+     instance.setConnection(cc);
+ #endif
+     try { cc->connect(vncserver); }
++    catch (const rfb::auth_cancelled&) { disconnect(); }
++    catch (const rfb::auth_error&) {
++#ifdef WIN32
++      cc->resetPassword();
++      plc::appendEvent(plcDiagnosticsPath.getValueStr(), plc::Event::AuthFailed);
++      plc_auth_failed();
++#else
++      abort_connection("%s",plc::authText(plcLanguage.getValueStr(),plc::AuthText::FailedTitle));
++#endif
++    }
+     catch (const std::exception& e) { abort_connection_with_unexpected_error(e); }
+     while (!exitMainloop) {
+       int next = core::Timer::checkTimeouts();
+@@ -430,8 +441,11 @@
+       const auto lang=plcLanguage.getValueStr();
+       using A=plc::AuthText;
+       window->setConnectionStatus(plc::authText(lang,A::Failed));
+-      fl_message_title(plc::authText(lang,A::FailedTitle));
+-      const int choice=fl_choice("%s",plc::authText(lang,A::Cancel),plc::authText(lang,A::Retry),plc::authText(lang,A::Edit),plc::authText(lang,A::Failed));
++      int choice=plc::nativeAuthFailure(fl_xid(window),lang);
++      if(choice<0){
++        fl_message_title(plc::authText(lang,A::FailedTitle));
++        choice=fl_choice("%s",plc::authText(lang,A::Cancel),plc::authText(lang,A::Retry),plc::authText(lang,A::Edit),plc::authText(lang,A::Failed));
++      }
+       if(!userClosed&&!fatalError&&(choice==1||choice==2)) {
+         UserDialog::chooseAuthRetry(choice);
+         free(exitError); exitError=nullptr; retryGate=plc::RetryGate(plcAutoReconnect,plcRetrySeconds,plcRetryLimit);
+@@ -447,7 +461,7 @@
+       instance.setState(PlcInstance::State::Failed);
+ #endif
+       window->setRetryControl(false, false);
+-      window->setConnectionStatus(exitError ? exitError : plcText("Sesija završena.", "Session ended."));
++      window->setConnectionStatus(exitError ? exitError : plc::connectionText(plcLanguage.getValueStr(),plc::ConnectionText::SessionEnded));
+       while (!userClosed && !fatalError && Fl::wait() >= 0.0) {}
+       break;
+     }

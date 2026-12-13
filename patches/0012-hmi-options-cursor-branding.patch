@@ -1,0 +1,183 @@
+diff --git a/vncviewer/CMakeLists.txt b/vncviewer/CMakeLists.txt
+index b00e7a6..11c41b0 100644
+--- a/vncviewer/CMakeLists.txt
++++ b/vncviewer/CMakeLists.txt
+@@ -63,7 +63,7 @@ target_include_directories(vncviewer SYSTEM PRIVATE ${ZLIB_INCLUDE_DIRS})
+ target_link_libraries(vncviewer ${FLTK_LIBRARIES} ${Intl_LIBRARIES})
+ 
+ if(WIN32)
+-  target_link_libraries(vncviewer msimg32 crypt32 advapi32)
++  target_link_libraries(vncviewer msimg32 crypt32 advapi32 comctl32 dwmapi)
+ elseif(APPLE)
+   target_link_libraries(vncviewer "-framework Cocoa")
+   target_link_libraries(vncviewer "-framework Carbon")
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+index 8a3971a..be85944 100644
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -58,6 +58,8 @@
+ 
+ #ifdef WIN32
+ #include "win32.h"
++#include <commctrl.h>
++#include <dwmapi.h>
+ #endif
+ 
+ #ifdef __APPLE__
+@@ -716,9 +718,66 @@ void DesktopWindow::setCursorPos(const core::Point& pos)
+ }
+ 
+ 
++#ifdef WIN32
++namespace {
++constexpr UINT_PTR plcMenuSubclass = 0x5a56;
++constexpr UINT plcSettingsCommand = 0x1ee0;
++void showPlcOptions(void*) { OptionsDialog::showDialog(); }
++void addPlcSystemMenu(HWND hwnd) {
++  HMENU menu = GetSystemMenu(hwnd, FALSE);
++  if (!menu || GetMenuState(menu, plcSettingsCommand, MF_BYCOMMAND) != (UINT)-1)
++    return;
++  const auto lang = plcLanguage.getValueStr();
++  const wchar_t* label = L"HMI settings (F8)";
++  if (lang == "hr") label = L"Postavke HMI-ja (F8)";
++  else if (lang == "de") label = L"HMI-Einstellungen (F8)";
++  else if (lang == "fr") label = L"Paramètres HMI (F8)";
++  else if (lang == "es") label = L"Ajustes HMI (F8)";
++  else if (lang == "pt") label = L"Definições HMI (F8)";
++  else if (lang == "pl") label = L"Ustawienia HMI (F8)";
++  else if (lang == "sl") label = L"Nastavitve HMI (F8)";
++  else if (lang == "it") label = L"Impostazioni HMI (F8)";
++  else if (lang == "cs") label = L"Nastavení HMI (F8)";
++  else if (lang == "tr") label = L"HMI ayarları (F8)";
++  else if (lang == "ru") label = L"Настройки HMI (F8)";
++  else if (lang == "nl") label = L"HMI-instellingen (F8)";
++  else if (lang == "hu") label = L"HMI-beállítások (F8)";
++  InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, plcSettingsCommand, label);
++  InsertMenuW(menu, 1, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
++}
++LRESULT CALLBACK plcWindowSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
++                                    UINT_PTR id, DWORD_PTR) {
++  if (msg == WM_SYSCOMMAND && (wp & 0xfff0) == plcSettingsCommand) {
++    Fl::remove_timeout(showPlcOptions);
++    Fl::add_timeout(0, showPlcOptions);
++    return 0;
++  }
++  if (msg == WM_INITMENU) addPlcSystemMenu(hwnd);
++  if (msg == WM_NCDESTROY) RemoveWindowSubclass(hwnd, plcWindowSubclass, id);
++  return DefSubclassProc(hwnd, msg, wp, lp);
++}
++void applyPlcCaption(HWND hwnd) {
++  if (!hwnd) return;
++  auto theme = plcWindowTheme.getValueStr();
++  DWORD light = 1, size = sizeof(light);
++  if (theme == "system")
++    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
++                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
++  BOOL dark = theme == "dark" || (theme == "system" && light == 0);
++  // Windows 11 native DWM caption, with OS-owned minimize/maximize/close.
++  DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
++  if (SetWindowSubclass(hwnd, plcWindowSubclass, plcMenuSubclass, 0))
++    addPlcSystemMenu(hwnd);
++}
++}
++#endif
++
+ void DesktopWindow::show()
+ {
+   Fl_Window::show();
++#ifdef WIN32
++  if (plcPersistentWindow) applyPlcCaption(fl_xid(this));
++#endif
+ 
+ #if !defined(WIN32) && !defined(__APPLE__)
+   XEvent e;
+@@ -1217,6 +1276,11 @@ void DesktopWindow::updateOverlay(void *data)
+ 
+ int DesktopWindow::handle(int event)
+ {
++  if (plcPersistentWindow && (event == FL_KEYDOWN || event == FL_SHORTCUT) &&
++      Fl::event_key() == FL_F + 8) {
++    OptionsDialog::showDialog();
++    return 1;
++  }
+   if (plcPersistentWindow && (event == FL_KEYDOWN || event == FL_SHORTCUT) &&
+       Fl::event_key() == FL_F + 11) {
+     if (fullscreen_active())
+diff --git a/vncviewer/OptionsDialog.cxx b/vncviewer/OptionsDialog.cxx
+index 0a6c176..b981d91 100644
+--- a/vncviewer/OptionsDialog.cxx
++++ b/vncviewer/OptionsDialog.cxx
+@@ -67,7 +67,7 @@ std::map<OptionsCallback*, void*> OptionsDialog::callbacks;
+ static std::set<OptionsDialog *> instances;
+ 
+ OptionsDialog::OptionsDialog()
+-  : Fl_Window(580, 420, _("TigerVNC options"))
++  : Fl_Window(580, 420, plcPersistentWindow ? plcText("Postavke HMI-ja", "Z-Passage - HMI settings") : _("TigerVNC options"))
+ {
+   int x, y;
+   Fl_Navigation *navigation;
+diff --git a/vncviewer/Viewport.cxx b/vncviewer/Viewport.cxx
+index 1f7dfb8..d8c0950 100644
+--- a/vncviewer/Viewport.cxx
++++ b/vncviewer/Viewport.cxx
+@@ -721,6 +721,13 @@ void Viewport::resetKeyboard()
+ void Viewport::handleKeyPress(int systemKeyCode,
+                               uint32_t keyCode, uint32_t keySym)
+ {
++  if (plcPersistentWindow && keySym == XK_F8) {
++    if (pressedKeys.insert(systemKeyCode).second) {
++      ((DesktopWindow*)window())->ungrabKeyboard();
++      OptionsDialog::showDialog();
++    }
++    return;
++  }
+   if (!cc->readyForInput())
+     return;
+   if (plcPersistentWindow && keySym == XK_F11) {
+@@ -1097,6 +1104,6 @@ void Viewport::handleOptions(void *data)
+ 
+   self->shortcutHandler.setModifiers(modifierMask);
+ 
+-  if (Fl::belowmouse() == self)
+-    self->showCursor();
++  // Rebuild the fallback cursor when the user switches from hidden to dot/system.
++  self->setCursor();
+ }
+diff --git a/vncviewer/parameters.cxx b/vncviewer/parameters.cxx
+index 7e4cb3b..4d10d32 100644
+--- a/vncviewer/parameters.cxx
++++ b/vncviewer/parameters.cxx
+@@ -110,6 +110,7 @@ core::StringParameter
+ core::StringParameter
+   plcDiagnosticsPath("PLCDiagnosticsPath", "Local bounded PLC event log", "");
+ 
++core::StringParameter plcWindowTheme("PLCWindowTheme", "PLC window title bar theme (system/light/dark)", "system");
+ core::BoolParameter plcStartupFullscreen("PLCStartupFullscreen", "Force fullscreen on the saved monitor at logon", false);
+ core::BoolParameter plcAutoReconnect("PLCAutoReconnect", "Automatically retry failed PLC sessions", true);
+ core::IntParameter plcRetrySeconds("PLCRetrySeconds", "Delay between PLC attempts", 2, 2, 10);
+diff --git a/vncviewer/parameters.h b/vncviewer/parameters.h
+index a317522..00d4b3f 100644
+--- a/vncviewer/parameters.h
++++ b/vncviewer/parameters.h
+@@ -83,7 +83,7 @@ extern core::StringParameter plcProtectedPasswordPath;
+ extern core::StringParameter plcProfileName;
+ extern core::StringParameter plcProfileId;
+ extern core::StringParameter plcDiagnosticsPath;
+-extern core::StringParameter plcLanguage;
++extern core::StringParameter plcLanguage, plcWindowTheme;
+ extern core::BoolParameter plcAutoReconnect, plcStartupFullscreen;
+ extern core::IntParameter plcRetrySeconds, plcRetryLimit;
+ const char* plcText(const char* hr, const char* en);
+diff --git a/vncviewer/vncviewer.rc.in b/vncviewer/vncviewer.rc.in
+index 43ecf55..c2263f4 100644
+--- a/vncviewer/vncviewer.rc.in
++++ b/vncviewer/vncviewer.rc.in
+@@ -70,7 +70,7 @@ END
+ 
+ // Icon with lowest ID value placed first to ensure application icon
+ // remains consistent on all systems.
+-IDI_ICON                ICON    DISCARDABLE     "@CMAKE_SOURCE_DIR@/media/icons/tigervnc.ico"
++IDI_ICON                ICON    DISCARDABLE     "@CMAKE_SOURCE_DIR@/media/icons/z-passage.ico"
+ 
+ #endif    // English (U.K.) resources
+ /////////////////////////////////////////////////////////////////////////////

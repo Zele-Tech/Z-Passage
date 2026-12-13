@@ -1,0 +1,7 @@
+Source: owner-supplied Google signin-assets.zip
+Original member: Android + Web/PNG @4x/Light/Theme=Light, Show text=No, Shape=Square, Platform=Android+Web@4x.png
+Original SHA-256: 2bc2ae8e4c67de66d74bf1deed12cd8f22981270266a487576b671b0b4df361c
+GoogleG.png: central 80x80 pixels resized to 128x128 RGBA; no recoloring.
+Native button retains light background (including on dark Windows theme), for the original light mark.
+Policy reference: https://developers.google.com/identity/branding-guidelines
+Windows rendering and compliance review pending.

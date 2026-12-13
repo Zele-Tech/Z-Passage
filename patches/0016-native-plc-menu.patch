@@ -1,0 +1,393 @@
+diff --git a/vncviewer/CMakeLists.txt b/vncviewer/CMakeLists.txt
+index 11c41b0..1e60467 100644
+--- a/vncviewer/CMakeLists.txt
++++ b/vncviewer/CMakeLists.txt
+@@ -63,7 +63,7 @@ target_include_directories(vncviewer SYSTEM PRIVATE ${ZLIB_INCLUDE_DIRS})
+ target_link_libraries(vncviewer ${FLTK_LIBRARIES} ${Intl_LIBRARIES})
+ 
+ if(WIN32)
+-  target_link_libraries(vncviewer msimg32 crypt32 advapi32 comctl32 dwmapi)
++  target_link_libraries(vncviewer msimg32 crypt32 advapi32 comctl32 dwmapi shell32)
+ elseif(APPLE)
+   target_link_libraries(vncviewer "-framework Cocoa")
+   target_link_libraries(vncviewer "-framework Carbon")
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+index 37003e5..fab50fe 100644
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -62,6 +62,8 @@
+ #include "win32.h"
+ #include <commctrl.h>
+ #include <dwmapi.h>
++#include <shellapi.h>
++#include "PlcMenuText.h"
+ #endif
+ 
+ #ifdef __APPLE__
+@@ -428,7 +430,7 @@ DesktopWindow::DesktopWindow(int w, int h, CConn* cc_,
+   for (core::EnumListEntry key : shortcutModifiers)
+     modifierMask |= ShortcutHandler::parseModifier(key.getValueStr().c_str());
+ 
+-  if (modifierMask)
++  if (!plcPersistentWindow && modifierMask)
+     addOverlayTip(_("Press %sM to open the context menu"),
+                   ShortcutHandler::modifierPrefix(modifierMask));
+ 
+@@ -466,6 +468,7 @@ DesktopWindow::~DesktopWindow()
+   }
+   delete offscreen;
+ #ifdef WIN32
++  Fl::remove_timeout(handlePlcMenu, this);
+   releaseReconnectBuffer();
+ #endif
+ 
+@@ -755,42 +758,66 @@ void DesktopWindow::setCursorPos(const core::Point& pos)
+ #ifdef WIN32
+ namespace {
+ constexpr UINT_PTR plcMenuSubclass = 0x5a56;
+-constexpr UINT plcSettingsCommand = 0x1ee0;
+-void showPlcOptions(void*) { OptionsDialog::showDialog(); }
+-void addPlcSystemMenu(HWND hwnd) {
+-  HMENU menu = GetSystemMenu(hwnd, FALSE);
+-  if (!menu || GetMenuState(menu, plcSettingsCommand, MF_BYCOMMAND) != (UINT)-1)
+-    return;
+-  const auto lang = plcLanguage.getValueStr();
+-  const wchar_t* label = L"HMI settings (F8)";
+-  if (lang == "hr") label = L"Postavke HMI-ja (F8)";
+-  else if (lang == "de") label = L"HMI-Einstellungen (F8)";
+-  else if (lang == "fr") label = L"Paramètres HMI (F8)";
+-  else if (lang == "es") label = L"Ajustes HMI (F8)";
+-  else if (lang == "pt") label = L"Definições HMI (F8)";
+-  else if (lang == "pl") label = L"Ustawienia HMI (F8)";
+-  else if (lang == "sl") label = L"Nastavitve HMI (F8)";
+-  else if (lang == "it") label = L"Impostazioni HMI (F8)";
+-  else if (lang == "cs") label = L"Nastavení HMI (F8)";
+-  else if (lang == "tr") label = L"HMI ayarları (F8)";
+-  else if (lang == "ru") label = L"Настройки HMI (F8)";
+-  else if (lang == "nl") label = L"HMI-instellingen (F8)";
+-  else if (lang == "hu") label = L"HMI-beállítások (F8)";
+-  InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, plcSettingsCommand, label);
+-  InsertMenuW(menu, 1, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
++enum PlcMenuCommand : unsigned { PlcFit=0x7101, PlcFullscreen, PlcRefresh, PlcInfo, PlcManager, PlcClose };
++static bool isPlcMenuCommand(unsigned command) { return command>=PlcFit && command<=PlcClose; }
++static HMENU makePlcMenu(bool popup) {
++  const auto& text=plc::menuText(plcLanguage.getValueStr());
++  HMENU root=popup?CreatePopupMenu():CreateMenu();
++  if (!root) return nullptr;
++  if (popup) {
++    AppendMenuW(root,MF_STRING,PlcFit,text.fit);
++    AppendMenuW(root,MF_STRING,PlcFullscreen,text.fullscreen);
++    AppendMenuW(root,MF_SEPARATOR,0,nullptr);
++    AppendMenuW(root,MF_STRING,PlcRefresh,text.refresh);
++    AppendMenuW(root,MF_STRING,PlcInfo,text.info);
++    AppendMenuW(root,MF_STRING,PlcManager,text.manager);
++    AppendMenuW(root,MF_SEPARATOR,0,nullptr);
++    AppendMenuW(root,MF_STRING,PlcClose,text.close);
++  } else {
++    HMENU view=CreatePopupMenu(), connection=CreatePopupMenu(), settings=CreatePopupMenu();
++    if (!view || !connection || !settings) {
++      if (view) DestroyMenu(view);
++      if (connection) DestroyMenu(connection);
++      if (settings) DestroyMenu(settings);
++      DestroyMenu(root); return nullptr;
++    }
++    AppendMenuW(view,MF_STRING,PlcFit,text.fit);
++    AppendMenuW(view,MF_STRING,PlcFullscreen,text.fullscreen);
++    AppendMenuW(connection,MF_STRING,PlcRefresh,text.refresh);
++    AppendMenuW(connection,MF_STRING,PlcInfo,text.info);
++    AppendMenuW(connection,MF_SEPARATOR,0,nullptr);
++    AppendMenuW(connection,MF_STRING,PlcClose,text.close);
++    AppendMenuW(settings,MF_STRING,PlcManager,text.manager);
++    AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(view),text.view);
++    AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(connection),text.connection);
++    AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(settings),text.settings);
++  }
++  return root;
++}
++static void updateMenuState(HMENU menu, bool ready, bool fullscreen) {
++  if (!menu) return;
++  // Each leaf owns its command IDs. Update all submenus as well as a flat F8 popup.
++  for (int i=0;i<GetMenuItemCount(menu);++i) {
++    HMENU sub=GetSubMenu(menu,i);
++    if (sub) updateMenuState(sub,ready,fullscreen);
++  }
++  CheckMenuItem(menu,PlcFit,MF_BYCOMMAND|(plcFitWindow?MF_CHECKED:MF_UNCHECKED));
++  CheckMenuItem(menu,PlcFullscreen,MF_BYCOMMAND|(fullscreen?MF_CHECKED:MF_UNCHECKED));
++  EnableMenuItem(menu,PlcRefresh,MF_BYCOMMAND|(ready?MF_ENABLED:MF_GRAYED));
++  EnableMenuItem(menu,PlcInfo,MF_BYCOMMAND|(ready?MF_ENABLED:MF_GRAYED));
+ }
+ LRESULT CALLBACK plcWindowSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+-                                    UINT_PTR id, DWORD_PTR) {
+-  if (msg == WM_SYSCOMMAND && (wp & 0xfff0) == plcSettingsCommand) {
+-    Fl::remove_timeout(showPlcOptions);
+-    Fl::add_timeout(0, showPlcOptions);
+-    return 0;
+-  }
+-  if (msg == WM_INITMENU) addPlcSystemMenu(hwnd);
+-  if (msg == WM_NCDESTROY) RemoveWindowSubclass(hwnd, plcWindowSubclass, id);
+-  return DefSubclassProc(hwnd, msg, wp, lp);
++                                    UINT_PTR id, DWORD_PTR data) {
++  auto* window=reinterpret_cast<DesktopWindow*>(data);
++  if (msg==WM_INITMENU || msg==WM_INITMENUPOPUP) window->updatePlcMenu();
++  if (msg==WM_ENTERMENULOOP) window->ungrabKeyboard();
++  if (msg==WM_COMMAND && lp==0 && HIWORD(wp)==0 && isPlcMenuCommand(LOWORD(wp))) {
++    window->queuePlcMenu(LOWORD(wp)); return 0;
++  }
++  if (msg==WM_NCDESTROY) RemoveWindowSubclass(hwnd,plcWindowSubclass,id);
++  return DefSubclassProc(hwnd,msg,wp,lp);
+ }
+-void applyPlcCaption(HWND hwnd) {
++void applyPlcCaption(HWND hwnd, DesktopWindow* window) {
+   if (!hwnd) return;
+   auto theme = plcWindowTheme.getValueStr();
+   DWORD light = 1, size = sizeof(light);
+@@ -798,19 +825,100 @@ void applyPlcCaption(HWND hwnd) {
+     RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                  L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+   BOOL dark = theme == "dark" || (theme == "system" && light == 0);
+-  // Windows 11 native DWM caption, with OS-owned minimize/maximize/close.
+   DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
+-  if (SetWindowSubclass(hwnd, plcWindowSubclass, plcMenuSubclass, 0))
+-    addPlcSystemMenu(hwnd);
++  if (!SetWindowSubclass(hwnd,plcWindowSubclass,plcMenuSubclass,reinterpret_cast<DWORD_PTR>(window))) return;
++  if (!GetMenu(hwnd)) {
++    HMENU menu=makePlcMenu(false);
++    if (menu && !SetMenu(hwnd,menu)) DestroyMenu(menu);
++    else if (menu) DrawMenuBar(hwnd);
++  }
++}
++}
++void DesktopWindow::updatePlcMenu() {
++  if (shown()) updateMenuState(GetMenu(fl_xid(this)),cc && cc->readyForInput(),fullscreen_active());
++}
++void DesktopWindow::showPlcMenu() {
++  if (!shown()) return;
++  ungrabKeyboard();
++  cursor(FL_CURSOR_DEFAULT);
++  HMENU popup=makePlcMenu(true);
++  if (!popup) return;
++  updateMenuState(popup,cc && cc->readyForInput(),fullscreen_active());
++  RECT rect={};
++  GetWindowRect(fl_xid(this),&rect);
++  const unsigned action=TrackPopupMenu(popup,TPM_RETURNCMD|TPM_NONOTIFY|TPM_LEFTALIGN|TPM_TOPALIGN,
++                                      rect.left+12,rect.top+40,0,fl_xid(this),nullptr);
++  DestroyMenu(popup);
++  if (action) queuePlcMenu(action);
++}
++void DesktopWindow::queuePlcMenu(unsigned action) {
++  if (!isPlcMenuCommand(action)) return;
++  plcMenuAction=action;
++  Fl::remove_timeout(handlePlcMenu,this);
++  Fl::add_timeout(0,handlePlcMenu,this);
+ }
++void DesktopWindow::handlePlcMenu(void* data) {
++  auto* self=static_cast<DesktopWindow*>(data);
++  const auto action=self->plcMenuAction;
++  self->plcMenuAction=0;
++  const auto& text=plc::menuText(plcLanguage.getValueStr());
++  switch (action) {
++  case PlcFit:
++    plcFitWindow.setParam(!bool(plcFitWindow));
++    if (self->viewport && !plcFitWindow)
++      self->viewport->resize(0,0,self->viewport->nativeWidth(),self->viewport->nativeHeight());
++    self->repositionWidgets(); self->redraw(); break;
++  case PlcFullscreen:
++    if (self->fullscreen_active()) self->fullscreen_off(); else self->fullscreen_on(); break;
++  case PlcRefresh:
++    if (self->cc && self->cc->readyForInput()) {
++      try { self->cc->refreshFramebuffer(); }
++      catch (const std::exception& e) { vlog.error("%s",e.what()); abort_connection("%s",e.what()); }
++    }
++    break;
++  case PlcInfo:
++    if (self->cc && self->cc->readyForInput()) {
++      const std::string info=self->cc->connectionInfo();
++      const int n=MultiByteToWideChar(CP_UTF8,0,info.c_str(),-1,nullptr,0);
++      if (n>0) {
++        std::wstring wide(n,L'\0');
++        MultiByteToWideChar(CP_UTF8,0,info.c_str(),-1,&wide[0],n);
++        MessageBoxW(fl_xid(self),wide.c_str(),text.info,MB_OK|MB_ICONINFORMATION);
++      }
++    }
++    break;
++  case PlcManager: {
++    // Use only the sibling installed manager, never PATH or a shell command.
++    wchar_t path[32768];
++    DWORD n=GetModuleFileNameW(nullptr,path,32768);
++    std::wstring exe;
++    if (n>0 && n<32768) {
++      exe.assign(path,n);
++      const auto last=exe.find_last_of(L"\\/");
++      if (last!=std::wstring::npos) {
++        exe.resize(last);
++        const auto parent=exe.find_last_of(L"\\/");
++        if (parent!=std::wstring::npos) exe=exe.substr(0,parent+1)+L"Z-Passage.exe";
++        else exe.clear();
++      } else exe.clear();
++    }
++    if (exe.empty() || reinterpret_cast<INT_PTR>(ShellExecuteW(fl_xid(self),L"open",exe.c_str(),L"--manager",nullptr,SW_SHOWNORMAL))<=32)
++      MessageBoxW(fl_xid(self),text.error,L"Z-Passage",MB_OK|MB_ICONERROR);
++    break;
++  }
++  case PlcClose: disconnect(); return;
++  default: return;
++  }
++  self->updatePlcMenu();
+ }
++
+ #endif
+ 
+ void DesktopWindow::show()
+ {
+   Fl_Window::show();
+ #ifdef WIN32
+-  if (plcPersistentWindow) applyPlcCaption(fl_xid(this));
++  if (plcPersistentWindow) applyPlcCaption(fl_xid(this),this);
+ #endif
+ 
+ #if !defined(WIN32) && !defined(__APPLE__)
+@@ -1344,7 +1452,11 @@ int DesktopWindow::handle(int event)
+ {
+   if (plcPersistentWindow && (event == FL_KEYDOWN || event == FL_SHORTCUT) &&
+       Fl::event_key() == FL_F + 8) {
++#ifdef WIN32
++    showPlcMenu();
++#else
+     OptionsDialog::showDialog();
++#endif
+     return 1;
+   }
+   if (plcPersistentWindow && (event == FL_KEYDOWN || event == FL_SHORTCUT) &&
+@@ -1363,7 +1475,7 @@ int DesktopWindow::handle(int event)
+     repositionWidgets();
+ 
+     // Show how to get out of full screen
+-    if (fullscreen_active()) {
++    if (fullscreen_active() && !plcPersistentWindow) {
+       unsigned modifierMask;
+ 
+       modifierMask = 0;
+diff --git a/vncviewer/DesktopWindow.h b/vncviewer/DesktopWindow.h
+index 64a730c..4d32e20 100644
+--- a/vncviewer/DesktopWindow.h
++++ b/vncviewer/DesktopWindow.h
+@@ -90,6 +90,9 @@ public:
+ 
+   void fullscreen_on();
+ #ifdef WIN32
++  void showPlcMenu();
++  void queuePlcMenu(unsigned action);
++  void updatePlcMenu();
+   void restorePlcPlacement();
+   void savePlcPlacement();
+ #endif
+@@ -101,6 +104,8 @@ public:
+ private:
+   void drawDisconnected();
+ #ifdef WIN32
++  static void handlePlcMenu(void* data);
++  unsigned plcMenuAction = 0;
+   struct ReconnectBuffer;
+   ReconnectBuffer* reconnectBuffer = nullptr;
+   void releaseReconnectBuffer();
+diff --git a/vncviewer/PlcMenuText.h b/vncviewer/PlcMenuText.h
+new file mode 100644
+index 0000000..36c10fa
+--- /dev/null
++++ b/vncviewer/PlcMenuText.h
+@@ -0,0 +1,28 @@
++// Z-Passage: native HMI menu labels (not upstream translations).
++#ifndef PLC_MENU_TEXT_H
++#define PLC_MENU_TEXT_H
++#include <string>
++namespace plc {
++struct MenuText { const char* lang; const wchar_t *view,*connection,*settings,*fit,*fullscreen,*refresh,*info,*close,*manager,*local,*error,*saved; };
++inline const MenuText& menuText(const std::string& lang) {
++  static const MenuText labels[] = {
++    {"en",L"View",L"Connection",L"Settings",L"Fit to window",L"Full screen (F11)",L"Refresh screen",L"Connection information",L"Close HMI",L"Open PLC manager",L"Local menu (F8)",L"Cannot open PLC manager.",L"Changes to saved settings apply to new sessions."},
++    {"hr",L"Prikaz",L"Veza",L"Postavke",L"Prilagodi prozoru",L"Cijeli zaslon (F11)",L"Osvježi prikaz",L"Informacije o vezi",L"Zatvori HMI",L"Otvori PLC upravitelj",L"Lokalni izbornik (F8)",L"PLC upravitelj se ne može otvoriti.",L"Promjene spremljenih postavki vrijede za nove sesije."},
++    {"de",L"Ansicht",L"Verbindung",L"Einstellungen",L"An Fenster anpassen",L"Vollbild (F11)",L"Anzeige aktualisieren",L"Verbindungsinformationen",L"HMI schließen",L"PLC-Verwaltung öffnen",L"Lokales Menü (F8)",L"PLC-Verwaltung kann nicht geöffnet werden.",L"Gespeicherte Einstellungen gelten für neue Sitzungen."},
++    {"fr",L"Affichage",L"Connexion",L"Paramètres",L"Adapter à la fenêtre",L"Plein écran (F11)",L"Actualiser l’affichage",L"Informations de connexion",L"Fermer HMI",L"Ouvrir le gestionnaire PLC",L"Menu local (F8)",L"Impossible d’ouvrir le gestionnaire PLC.",L"Les paramètres enregistrés s’appliquent aux nouvelles sessions."},
++    {"es",L"Vista",L"Conexión",L"Ajustes",L"Ajustar a la ventana",L"Pantalla completa (F11)",L"Actualizar pantalla",L"Información de conexión",L"Cerrar HMI",L"Abrir gestor PLC",L"Menú local (F8)",L"No se puede abrir el gestor PLC.",L"Los ajustes guardados se aplican a nuevas sesiones."},
++    {"pt",L"Vista",L"Ligação",L"Definições",L"Ajustar à janela",L"Ecrã inteiro (F11)",L"Atualizar ecrã",L"Informações de ligação",L"Fechar HMI",L"Abrir gestor PLC",L"Menu local (F8)",L"Não foi possível abrir o gestor PLC.",L"As definições guardadas aplicam-se a novas sessões."},
++    {"pl",L"Widok",L"Połączenie",L"Ustawienia",L"Dopasuj do okna",L"Pełny ekran (F11)",L"Odśwież ekran",L"Informacje o połączeniu",L"Zamknij HMI",L"Otwórz menedżer PLC",L"Menu lokalne (F8)",L"Nie można otworzyć menedżera PLC.",L"Zapisane ustawienia dotyczą nowych sesji."},
++    {"sl",L"Prikaz",L"Povezava",L"Nastavitve",L"Prilagodi oknu",L"Celozaslonsko (F11)",L"Osveži prikaz",L"Podatki o povezavi",L"Zapri HMI",L"Odpri upravljalnik PLC",L"Lokalni meni (F8)",L"Upravljalnika PLC ni mogoče odpreti.",L"Shranjene nastavitve veljajo za nove seje."},
++    {"it",L"Visualizza",L"Connessione",L"Impostazioni",L"Adatta alla finestra",L"Schermo intero (F11)",L"Aggiorna schermo",L"Informazioni connessione",L"Chiudi HMI",L"Apri gestore PLC",L"Menu locale (F8)",L"Impossibile aprire il gestore PLC.",L"Le impostazioni salvate valgono per le nuove sessioni."},
++    {"cs",L"Zobrazení",L"Připojení",L"Nastavení",L"Přizpůsobit oknu",L"Celá obrazovka (F11)",L"Obnovit obrazovku",L"Informace o připojení",L"Zavřít HMI",L"Otevřít správce PLC",L"Místní nabídka (F8)",L"Nelze otevřít správce PLC.",L"Uložená nastavení platí pro nové relace."},
++    {"tr",L"Görünüm",L"Bağlantı",L"Ayarlar",L"Pencereye sığdır",L"Tam ekran (F11)",L"Ekranı yenile",L"Bağlantı bilgileri",L"HMI kapat",L"PLC yöneticisini aç",L"Yerel menü (F8)",L"PLC yöneticisi açılamadı.",L"Kaydedilen ayarlar yeni oturumlarda geçerlidir."},
++    {"ru",L"Вид",L"Соединение",L"Настройки",L"Подогнать под окно",L"Полный экран (F11)",L"Обновить экран",L"Сведения о соединении",L"Закрыть HMI",L"Открыть менеджер PLC",L"Локальное меню (F8)",L"Не удалось открыть менеджер PLC.",L"Сохранённые настройки применяются к новым сеансам."},
++    {"nl",L"Beeld",L"Verbinding",L"Instellingen",L"Aanpassen aan venster",L"Volledig scherm (F11)",L"Scherm vernieuwen",L"Verbindingsinformatie",L"HMI sluiten",L"PLC-beheer openen",L"Lokaal menu (F8)",L"PLC-beheer kan niet worden geopend.",L"Opgeslagen instellingen gelden voor nieuwe sessies."},
++    {"hu",L"Nézet",L"Kapcsolat",L"Beállítások",L"Ablakhoz igazítás",L"Teljes képernyő (F11)",L"Képernyő frissítése",L"Kapcsolati információk",L"HMI bezárása",L"PLC-kezelő megnyitása",L"Helyi menü (F8)",L"A PLC-kezelő nem nyitható meg.",L"A mentett beállítások az új munkamenetekre érvényesek."},
++  };
++  for (const auto& t : labels) if (lang == t.lang) return t;
++  return labels[0];
++}
++}
++#endif
+diff --git a/vncviewer/Viewport.cxx b/vncviewer/Viewport.cxx
+index aedbc4c..199a18f 100644
+--- a/vncviewer/Viewport.cxx
++++ b/vncviewer/Viewport.cxx
+@@ -126,16 +126,19 @@ Viewport::Viewport(int w, int h, CConn* cc_)
+   assert(frameBuffer);
+   cc->setFramebuffer(frameBuffer);
+ 
+-  contextMenu = new Fl_Menu_Button(0, 0, 0, 0);
+-  // Setting box type to FL_NO_BOX prevents it from trying to draw the
+-  // button component (which we don't want)
+-  contextMenu->box(FL_NO_BOX);
+-
+-  // The (invisible) button associated with this widget can mess with
+-  // things like Fl_Scroll so we need to get rid of any parents.
+-  // Unfortunately that's not possible because of STR #2654, but
+-  // reparenting to the current window works for most cases.
+-  window()->add(contextMenu);
++  contextMenu = nullptr;
++  if (!plcPersistentWindow) {
++    contextMenu = new Fl_Menu_Button(0, 0, 0, 0);
++    // Setting box type to FL_NO_BOX prevents it from trying to draw the
++    // button component (which we don't want)
++    contextMenu->box(FL_NO_BOX);
++
++    // The (invisible) button associated with this widget can mess with
++    // things like Fl_Scroll so we need to get rid of any parents.
++    // Unfortunately that's not possible because of STR #2654, but
++    // reparenting to the current window works for most cases.
++    window()->add(contextMenu);
++  }
+ 
+   unsigned modifierMask = 0;
+   for (core::EnumListEntry key : shortcutModifiers)
+@@ -759,7 +762,11 @@ void Viewport::handleKeyPress(int systemKeyCode,
+   if (plcPersistentWindow && keySym == XK_F8) {
+     if (pressedKeys.insert(systemKeyCode).second) {
+       ((DesktopWindow*)window())->ungrabKeyboard();
++#ifdef WIN32
++      ((DesktopWindow*)window())->showPlcMenu();
++#else
+       OptionsDialog::showDialog();
++#endif
+     }
+     return;
+   }
+@@ -856,7 +863,11 @@ void Viewport::handleKeyPress(int systemKeyCode,
+         break;
+       case XK_M:
+       case XK_m:
+-        popupContextMenu();
++#ifdef WIN32
++        if (plcPersistentWindow) ((DesktopWindow*)window())->showPlcMenu();
++        else
++#endif
++          popupContextMenu();
+         break;
+       case XK_KP_Enter:
+       case XK_Return:
+@@ -1033,6 +1044,7 @@ void Viewport::initContextMenu()
+ 
+ void Viewport::popupContextMenu()
+ {
++  if (plcPersistentWindow || !contextMenu) return;
+   const Fl_Menu_Item *m;
+   char buffer[1024];
+ 

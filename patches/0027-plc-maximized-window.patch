@@ -1,0 +1,49 @@
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -182,6 +182,7 @@
+   if (RegGetValueW(HKEY_CURRENT_USER, plcPlacementKey, name.c_str(), RRF_RT_REG_BINARY,
+                    nullptr, &r, &size) != ERROR_SUCCESS || size != sizeof(r) || !validPlacement(r)) {
+     if (plcStartupFullscreen) { fullscreen_on(); fullScreen.setParam(true); }
++    else if (::maximize) { savePlcPlacement(); maximizeWindow(); }
+     return;
+   }
+   HWND hwnd = fl_xid(this); if (!hwnd) return;
+@@ -190,7 +191,11 @@
+   if (missing) monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+   if (!placePlcWindow(hwnd, monitor, r.x, r.y, r.w, r.h, missing)) return;
+   savePlcPlacement(); // remember normal rectangle before fullscreen
+-  if ((r.fullscreen || plcStartupFullscreen) && !missing) { fullscreen_on(); fullScreen.setParam(true); }
++  if ((plcStartupFullscreen || (r.fullscreen && !::maximize)) && !missing) { fullscreen_on(); fullScreen.setParam(true); }
++  else if (::maximize && !plcStartupFullscreen) {
++    if (fullscreen_active()) { fullscreen_off(); fullScreen.setParam(false); }
++    maximizeWindow();
++  }
+   savePlcPlacement();
+ }
+ 
+@@ -451,7 +456,11 @@
+   // maximized property on Windows and X11 before showing the window.
+   // See STR #2083 and STR #2178
+ #ifndef __APPLE__
+-  if (::maximize) {
++  if (::maximize
++#ifdef WIN32
++      && !plcPersistentWindow // applied after restoring the PLC-specific placement
++#endif
++      ) {
+     maximizeWindow();
+   }
+ #endif
+diff --git a/vncviewer/vncviewer.cxx b/vncviewer/vncviewer.cxx
+--- a/vncviewer/vncviewer.cxx
++++ b/vncviewer/vncviewer.cxx
+@@ -355,7 +355,7 @@
+ #ifdef WIN32
+   if (!plcProfileId.getValueStr().empty()) {
+     fullScreen.setParam(false);
+-    maximize.setParam(false);
++    // Explicit Manager -Maximize preference is applied after restoring placement.
+   }
+ #endif
+   DesktopWindow* window = new DesktopWindow(800, 600, nullptr, vncserver ? vncserver : "");

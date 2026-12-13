@@ -1,0 +1,377 @@
+diff --git a/vncviewer/CConn.cxx b/vncviewer/CConn.cxx
+index 2e4c27e..f15350c 100644
+--- a/vncviewer/CConn.cxx
++++ b/vncviewer/CConn.cxx
+@@ -481,6 +481,16 @@ void CConn::framebufferUpdateEnd()
+   }
+ }
+ 
++void CConn::requestPreview()
++{
++  if (!readyForInput() || !persistentWindow) return;
++  Fl::remove_timeout(savePreviewTimeout, this);
++  previewPending = false;
++  previewSaved = false;
++  previewPNG.clear();
++  refreshFramebuffer();
++}
++
+ // Only sample after decoder.flush() at the end of a complete RFB update.
+ // The delayed timer writes the last valid captured PNG, never a partially decoded frame.
+ void CConn::capturePreview()
+diff --git a/vncviewer/CConn.h b/vncviewer/CConn.h
+index 0ed0316..d5d16a5 100644
+--- a/vncviewer/CConn.h
++++ b/vncviewer/CConn.h
+@@ -45,6 +45,7 @@ public:
+   std::string connectionInfo();
+ 
+   bool readyForInput() const;
++  void requestPreview();
+   unsigned getUpdateCount();
+   unsigned getPixelCount();
+   unsigned getPosition();
+diff --git a/vncviewer/CMakeLists.txt b/vncviewer/CMakeLists.txt
+index 30dc3d2..fe92acb 100644
+--- a/vncviewer/CMakeLists.txt
++++ b/vncviewer/CMakeLists.txt
+@@ -62,7 +62,7 @@ target_include_directories(vncviewer SYSTEM PRIVATE ${ZLIB_INCLUDE_DIRS})
+ target_link_libraries(vncviewer ${FLTK_LIBRARIES} ${Intl_LIBRARIES})
+ 
+ if(WIN32)
+-  target_link_libraries(vncviewer msimg32 crypt32)
++  target_link_libraries(vncviewer msimg32 crypt32 advapi32)
+ elseif(APPLE)
+   target_link_libraries(vncviewer "-framework Cocoa")
+   target_link_libraries(vncviewer "-framework Carbon")
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+index a5d0a40..273137d 100644
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -103,18 +103,126 @@ static std::wstring plcMonitorId(HMONITOR monitor)
+ struct PLCMonitorSearch {
+   const std::wstring* id;
+   bool found;
++  HMONITOR monitor;
+ };
+ static BOOL CALLBACK plcFindMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM data)
+ {
+   PLCMonitorSearch* search = reinterpret_cast<PLCMonitorSearch*>(data);
+   if (plcMonitorId(monitor) == *search->id) {
+     search->found = true;
++    search->monitor = monitor;
+     return FALSE;
+   }
+   return TRUE;
+ }
+ #endif
+ 
++#ifdef WIN32
++namespace {
++// Independent of upstream config and monitor index; one value per stable PLC GUID.
++struct PlcPlacementRecord {
++  DWORD version;
++  int x, y, w, h;
++  DWORD fullscreen;
++  wchar_t monitor[512];
++};
++const wchar_t* plcPlacementKey = L"Software\\Zele-Tech\\Z-Passage\\Placement";
++std::wstring plcPlacementName()
++{
++  auto id = plcProfileId.getValueStr();
++  if (id.size() != 32 || id.find_first_not_of("0123456789abcdef") != std::string::npos)
++    return L"";
++  return std::wstring(id.begin(), id.end());
++}
++bool validPlacement(const PlcPlacementRecord& r)
++{
++  return r.version == 1 && r.w > 0 && r.h > 0 && r.w <= 32768 && r.h <= 32768 &&
++         r.x >= -32768 && r.x <= 32768 && r.y >= -32768 && r.y <= 32768 &&
++         r.fullscreen <= 1 && r.monitor[0] && r.monitor[511] == 0;
++}
++HMONITOR findPlcMonitor(const std::wstring& id)
++{
++  PLCMonitorSearch search = {&id, false, nullptr};
++  EnumDisplayMonitors(nullptr, nullptr, plcFindMonitor, reinterpret_cast<LPARAM>(&search));
++  return search.monitor;
++}
++bool placePlcWindow(HWND hwnd, HMONITOR monitor, int x, int y, int width, int height, bool center)
++{
++  MONITORINFO info = {}; info.cbSize = sizeof(info);
++  if (!monitor || !GetMonitorInfoW(monitor, &info)) return false;
++  const auto& a = info.rcWork;
++  const int aw = a.right-a.left, ah = a.bottom-a.top;
++  if (aw <= 0 || ah <= 0) return false;
++  width = (std::min)(aw, (std::max)(200, width));
++  height = (std::min)(ah, (std::max)(150, height));
++  x = center ? (aw-width)/2 : (std::max)(0, (std::min)(aw-width, x));
++  y = center ? (ah-height)/2 : (std::max)(0, (std::min)(ah-height, y));
++  return SetWindowPos(hwnd, nullptr, a.left+x, a.top+y, width, height,
++                      SWP_NOACTIVATE | SWP_NOZORDER) != FALSE;
++}
++}
++
++void DesktopWindow::restorePlcPlacement()
++{
++  auto name = plcPlacementName(); if (name.empty()) return;
++  PlcPlacementRecord r = {}; DWORD size = sizeof(r);
++  if (RegGetValueW(HKEY_CURRENT_USER, plcPlacementKey, name.c_str(), RRF_RT_REG_BINARY,
++                   nullptr, &r, &size) != ERROR_SUCCESS || size != sizeof(r) || !validPlacement(r))
++    return;
++  HWND hwnd = fl_xid(this); if (!hwnd) return;
++  HMONITOR monitor = findPlcMonitor(r.monitor);
++  const bool missing = !monitor;
++  if (missing) monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
++  if (!placePlcWindow(hwnd, monitor, r.x, r.y, r.w, r.h, missing)) return;
++  savePlcPlacement(); // remember normal rectangle before fullscreen
++  if (r.fullscreen && !missing) fullscreen_on();
++  savePlcPlacement();
++}
++
++void DesktopWindow::savePlcPlacement()
++{
++  auto name = plcPlacementName(); if (name.empty() || !shown()) return;
++  HWND hwnd = fl_xid(this); if (!hwnd || IsIconic(hwnd)) return;
++  HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
++  auto id = plcMonitorId(monitor);
++  if (id.empty() || id.size() >= 512) return;
++  // If a fullscreen monitor vanishes, do not persist a different fullscreen target.
++  if (fullscreen_active() && !plcFullscreenMonitor.empty() && !findPlcMonitor(plcFullscreenMonitor)) {
++    fullscreen_off(); fullScreen.setParam(false);
++    monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
++    placePlcWindow(hwnd, monitor, 0, 0, plcNormalW, plcNormalH, true);
++    plcFullscreenMonitor.clear();
++    id = plcMonitorId(monitor);
++    if (id.empty() || id.size() >= 512) return;
++  }
++  if (!fullscreen_active() && !IsZoomed(hwnd)) {
++    RECT rect; MONITORINFO mi = {}; mi.cbSize = sizeof(mi);
++    if (GetWindowRect(hwnd, &rect) && GetMonitorInfoW(monitor, &mi)) {
++      plcNormalX = rect.left-mi.rcWork.left; plcNormalY = rect.top-mi.rcWork.top;
++      plcNormalW = rect.right-rect.left; plcNormalH = rect.bottom-rect.top;
++      plcNormalMonitor = id; plcNormalValid = true;
++    }
++  }
++  if (!plcNormalValid) return;
++  PlcPlacementRecord r = {};
++  r.version = 1; r.x = plcNormalX; r.y = plcNormalY;
++  r.w = plcNormalW; r.h = plcNormalH; r.fullscreen = fullscreen_active() ? 1 : 0;
++  const auto& savedId = r.fullscreen ? id : plcNormalMonitor;
++  std::copy(savedId.begin(), savedId.end(), r.monitor);
++  if (!validPlacement(r)) return;
++  PlcPlacementRecord old = {}; DWORD size = sizeof(old);
++  if (RegGetValueW(HKEY_CURRENT_USER, plcPlacementKey, name.c_str(), RRF_RT_REG_BINARY,
++                   nullptr, &old, &size) == ERROR_SUCCESS && size == sizeof(old) &&
++      memcmp(&old, &r, sizeof(r)) == 0) return;
++  HKEY key;
++  if (RegCreateKeyExW(HKEY_CURRENT_USER, plcPlacementKey, 0, nullptr, 0, KEY_SET_VALUE,
++                      nullptr, &key, nullptr) == ERROR_SUCCESS) {
++    RegSetValueExW(key, name.c_str(), 0, REG_BINARY, reinterpret_cast<const BYTE*>(&r), sizeof(r));
++    RegCloseKey(key);
++  }
++}
++#endif
++
+ DesktopWindow::DesktopWindow(int w, int h, CConn* cc_)
+   : Fl_Window(w, h), cc(cc_), viewportGroup(nullptr),
+     connectionStatus("Connecting to PLC..."), viewport(nullptr), offscreen(nullptr),
+@@ -1186,6 +1294,7 @@ void DesktopWindow::fullscreen_on()
+   bool selectedMonitors = !plcPersistentWindow && fullScreenMode == "selected";
+ #ifdef WIN32
+   if (plcPersistentWindow && !fullscreen_active()) {
++    if (shown()) savePlcPlacement();
+     HMONITOR monitor = nullptr;
+     if (shown())
+       monitor = MonitorFromWindow(fl_xid(this), MONITOR_DEFAULTTONEAREST);
+@@ -1493,7 +1602,7 @@ void DesktopWindow::reconfigureFullscreen(void* /*data*/)
+       continue;
+ #ifdef WIN32
+     if (plcPersistentWindow && !window->plcFullscreenMonitor.empty()) {
+-      PLCMonitorSearch search = {&window->plcFullscreenMonitor, false};
++      PLCMonitorSearch search = {&window->plcFullscreenMonitor, false, nullptr};
+       BOOL enumerated = EnumDisplayMonitors(nullptr, nullptr, plcFindMonitor,
+                                            reinterpret_cast<LPARAM>(&search));
+       // A false return is expected if our callback found the monitor.
+diff --git a/vncviewer/DesktopWindow.h b/vncviewer/DesktopWindow.h
+index 0251ac7..b116ace 100644
+--- a/vncviewer/DesktopWindow.h
++++ b/vncviewer/DesktopWindow.h
+@@ -85,6 +85,10 @@ public:
+   int handle(int event) override;
+ 
+   void fullscreen_on();
++#ifdef WIN32
++  void restorePlcPlacement();
++  void savePlcPlacement();
++#endif
+ 
+   // Grab keyboard events from desktop environment
+   void grabKeyboard();
+@@ -133,6 +137,9 @@ private:
+   std::string connectionStatus;
+ #ifdef WIN32
+   std::wstring plcFullscreenMonitor;
++  std::wstring plcNormalMonitor;
++  int plcNormalX = 0, plcNormalY = 0, plcNormalW = 800, plcNormalH = 600;
++  bool plcNormalValid = false;
+ #endif
+   Fl_Scrollbar *hscroll, *vscroll;
+   Viewport *viewport;
+diff --git a/vncviewer/vncviewer.cxx b/vncviewer/vncviewer.cxx
+index a4da6fe..38857e7 100644
+--- a/vncviewer/vncviewer.cxx
++++ b/vncviewer/vncviewer.cxx
+@@ -198,11 +198,16 @@ void about_vncviewer()
+ // Windows releases them when the process terminates, including crashes.
+ class PlcInstance {
+ public:
+-  PlcInstance() : lock(nullptr), activate(nullptr), window(nullptr) {}
++  PlcInstance() = default;
+   ~PlcInstance() {
+     Fl::remove_timeout(poll, this);
+-    if (lock) CloseHandle(lock);
+-    if (activate) CloseHandle(activate);
++    if (owned) {
++      setState(State::Connecting);
++      if (alive) ResetEvent(alive);
++      ReleaseMutex(lock);
++    }
++    for (HANDLE h : {lock, activate, connected, retrying, failed, preview, alive})
++      if (h) CloseHandle(h);
+   }
+   bool acquire(const std::string& id) {
+     if (id.empty()) return true; // Standalone upstream-style invocation.
+@@ -212,23 +217,57 @@ public:
+     activate = CreateEventA(nullptr, FALSE, FALSE, (base + ".Activate").c_str());
+     if (!activate) throw std::runtime_error("Cannot create PLC activation event");
+     lock = CreateMutexA(nullptr, FALSE, (base + ".Session").c_str());
+-    const DWORD result = GetLastError();
+     if (!lock) throw std::runtime_error("Cannot create PLC session lock");
+-    if (result == ERROR_ALREADY_EXISTS) {
++    const DWORD result = WaitForSingleObject(lock, 0);
++    if (result == WAIT_TIMEOUT) {
+       if (!SetEvent(activate)) throw std::runtime_error("Cannot activate PLC session");
+       return false;
+     }
++    if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED)
++      throw std::runtime_error("Cannot acquire PLC session lock");
++    owned = true;
++    connected = CreateEventA(nullptr, TRUE, FALSE, (base + ".Connected").c_str());
++    retrying = CreateEventA(nullptr, TRUE, FALSE, (base + ".Retrying").c_str());
++    failed = CreateEventA(nullptr, TRUE, FALSE, (base + ".Failed").c_str());
++    preview = CreateEventA(nullptr, FALSE, FALSE, (base + ".RefreshPreview").c_str());
++    alive = CreateEventA(nullptr, TRUE, FALSE, (base + ".Alive").c_str());
++    if (!connected || !retrying || !failed || !preview || !alive)
++      throw std::runtime_error("Cannot create PLC session events");
++    ResetEvent(preview);
++    setState(State::Connecting);
++    SetEvent(alive);
+     return true;
+   }
++  enum class State { Connecting, Connected, Retrying, Failed };
++  void setState(State state) {
++    if (connected) (state == State::Connected ? SetEvent : ResetEvent)(connected);
++    if (retrying) (state == State::Retrying ? SetEvent : ResetEvent)(retrying);
++    if (failed) (state == State::Failed ? SetEvent : ResetEvent)(failed);
++  }
++  void setConnection(CConn* c) { connection = c; }
+   void watch(DesktopWindow* w) {
+     window = w;
+-    if (activate) Fl::add_timeout(0.1, poll, this);
++    if (activate) {
++      window->restorePlcPlacement();
++      Fl::add_timeout(0.1, poll, this);
++    }
++  }
++  void stop() {
++    Fl::remove_timeout(poll, this);
++    if (window && owned) window->savePlcPlacement();
++    window = nullptr;
+   }
+-  void stop() { Fl::remove_timeout(poll, this); window = nullptr; }
+ private:
+   static void poll(void* data) {
+     auto* self = static_cast<PlcInstance*>(data);
+     if (!self->window) return;
++    if (self->connection && self->connection->readyForInput()) {
++      self->setState(State::Connected);
++      if (WaitForSingleObject(self->preview, 0) == WAIT_OBJECT_0) {
++        try { self->connection->requestPreview(); }
++        catch (const std::exception& e) { abort_connection_with_unexpected_error(e); }
++      }
++    }
+     if (WaitForSingleObject(self->activate, 0) == WAIT_OBJECT_0) {
+       HWND hwnd = fl_xid(self->window);
+       if (hwnd) {
+@@ -239,10 +278,18 @@ private:
+         }
+       }
+     }
++    if (++self->placementTicks >= 10) {
++      self->placementTicks = 0;
++      self->window->savePlcPlacement();
++    }
+     Fl::repeat_timeout(0.1, poll, data);
+   }
+-  HANDLE lock, activate;
+-  DesktopWindow* window;
++  HANDLE lock = nullptr, activate = nullptr, connected = nullptr,
++         retrying = nullptr, failed = nullptr, preview = nullptr, alive = nullptr;
++  bool owned = false;
++  int placementTicks = 0;
++  DesktopWindow* window = nullptr;
++  CConn* connection = nullptr;
+ };
+ #endif
+ 
+@@ -261,6 +308,12 @@ static void plc_mainloop(const char* vncserver)
+ #endif
+   plcLoop = true;
+   userClosed = false;
++#ifdef WIN32
++  if (!plcProfileId.getValueStr().empty()) {
++    fullScreen.setParam(false);
++    maximize.setParam(false);
++  }
++#endif
+   DesktopWindow* window = new DesktopWindow(800, 600, nullptr);
+ #ifdef WIN32
+   instance.watch(window);
+@@ -270,6 +323,9 @@ static void plc_mainloop(const char* vncserver)
+     transportLost = false;
+     window->setConnectionStatus("Connecting to PLC...");
+     CConn* cc = new CConn(window);
++#ifdef WIN32
++    instance.setConnection(cc);
++#endif
+     cc->connect(vncserver);
+     while (!exitMainloop) {
+       int next = core::Timer::checkTimeouts();
+@@ -280,17 +336,27 @@ static void plc_mainloop(const char* vncserver)
+         break;
+       }
+     }
++#ifdef WIN32
++    instance.setConnection(nullptr);
++    instance.setState(PlcInstance::State::Connecting);
++#endif
+     delete cc;
+     if (userClosed || fatalError)
+       break;
+     if (!transportLost) {
+       // Authentication/protocol errors must not be retried blindly.
++#ifdef WIN32
++      instance.setState(PlcInstance::State::Failed);
++#endif
+       window->setConnectionStatus(exitError ? exitError : "Session ended.");
+       while (!userClosed && !fatalError && Fl::wait() >= 0.0) {}
+       break;
+     }
+     free(exitError);
+     exitError = nullptr;
++#ifdef WIN32
++    instance.setState(PlcInstance::State::Retrying);
++#endif
+     window->setConnectionStatus("Connection lost. Retrying in 2 seconds...");
+     const auto retryAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+     while (!userClosed && !fatalError && std::chrono::steady_clock::now() < retryAt) {

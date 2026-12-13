@@ -1,0 +1,9 @@
+name = "z-passage-password-keys"
+main = "worker.mjs"
+compatibility_date = "2026-12-12"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "z-passage-keys.zele-tech.com", custom_domain = true }]
+
+[observability]
+enabled = false

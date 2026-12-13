@@ -1,0 +1,21 @@
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -871,10 +871,15 @@
+     }
+     if (waiting) {
+       const int x=(w()-diameter)/2, y=cy-diameter/2-4;
+-      fl_line_style(FL_SOLID,5); fl_color(fl_rgb_color(57,70,75)); fl_arc(x,y,diameter,diameter,0,360);
++      // Filled sectors rather than a wide fl_arc pen: Win32/GDI arc drawing
++      // can ignore pen thickness. Cut out the centre for a consistent annulus.
++      const int ringWidth=std::max(2,diameter/10);
++      fl_color(fl_rgb_color(57,70,75)); fl_pie(x,y,diameter,diameter,0,360);
+       fl_color(fl_rgb_color(77,169,150));
+-      if (retryFraction>0) fl_arc(x,y,diameter,diameter,90,90+360*retryFraction);
+-      fl_line_style(0);
++      if (retryFraction>=1) fl_pie(x,y,diameter,diameter,0,360);
++      else if (retryFraction>0) fl_pie(x,y,diameter,diameter,90,90+360*retryFraction);
++      fl_color(fl_rgb_color(24,30,36));
++      fl_pie(x+ringWidth,y+ringWidth,diameter-2*ringWidth,diameter-2*ringWidth,0,360);
+       line(std::to_string(retrySecondsLeft),y+diameter/4,diameter/2,std::max(12,diameter/3),FL_WHITE,true);
+       line(text(RT::Seconds),y+diameter*2/3,diameter/4,13,muted);
+       line(text(RT::Next),cy+diameter/2+4,30,14,muted);

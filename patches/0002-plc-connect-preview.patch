@@ -1,0 +1,381 @@
+diff --git a/vncviewer/CConn.cxx b/vncviewer/CConn.cxx
+index 16ab9f4..2e4c27e 100644
+--- a/vncviewer/CConn.cxx
++++ b/vncviewer/CConn.cxx
+@@ -52,6 +52,11 @@
+ #include <FL/fl_ask.H>
+ 
+ #include "CConn.h"
++#include "PlcTcp.h"
++#include "PlcPreview.h"
++#include <algorithm>
++#include <chrono>
++#include <rfb/PixelBuffer.h>
+ #include "OptionsDialog.h"
+ #include "DesktopWindow.h"
+ #include "PlatformPixelBuffer.h"
+@@ -110,6 +115,7 @@ CConn::~CConn()
+ 
+   OptionsDialog::removeCallback(handleOptions);
+   Fl::remove_timeout(handleUpdateTimeout, this);
++  Fl::remove_timeout(savePreviewTimeout, this);
+ 
+   if (desktop)
+     delete desktop;
+@@ -168,7 +174,26 @@ void CConn::connect(const char* vncServerName, network::Socket* socket)
+       {
+         network::getHostAndPort(vncServerName, &serverHost, &serverPort);
+ 
+-        sock = new network::TcpSocket(serverHost.c_str(), serverPort);
++        if (persistentWindow) {
++          network::initSockets();
++          plc::TcpAttempt attempt(serverHost, serverPort);
++          const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
++          auto status = attempt.poll();
++          while (status == plc::TcpAttempt::Pending && !should_disconnect() &&
++                 std::chrono::steady_clock::now() < deadline) {
++            if (Fl::wait(0.05) < 0.0) { disconnect(); break; }
++            core::Timer::checkTimeouts();
++            status = attempt.poll();
++          }
++          if (should_disconnect()) return;
++          if (status != plc::TcpAttempt::Connected) {
++            connection_lost(status == plc::TcpAttempt::Pending ? "TCP connection timed out" : attempt.error().c_str());
++            return;
++          }
++          sock = new network::TcpSocket(attempt.take());
++        } else {
++          sock = new network::TcpSocket(serverHost.c_str(), serverPort);
++        }
+         vlog.info(_("Connected to host %s port %d"),
+                   serverHost.c_str(), serverPort);
+       }
+@@ -445,6 +470,8 @@ void CConn::framebufferUpdateEnd()
+       desktop->frameReady();
+   }
+   desktop->updateWindow();
++  if (persistentWindow && firstCompleteFrame && !previewSaved && !should_disconnect())
++    capturePreview();
+ 
+   // Compute new settings based on updated bandwidth values
+   if (autoSelect) {
+@@ -454,6 +481,49 @@ void CConn::framebufferUpdateEnd()
+   }
+ }
+ 
++// Only sample after decoder.flush() at the end of a complete RFB update.
++// The delayed timer writes the last valid captured PNG, never a partially decoded frame.
++void CConn::capturePreview()
++{
++  if (plcPreviewPath.getValueStr().empty()) return;
++  const auto now = std::chrono::steady_clock::now();
++  if (previewPending && now - previewLastCapture < std::chrono::milliseconds(150)) return;
++  auto* fb = getFramebuffer();
++  if (!fb || fb->width() < 1 || fb->height() < 1 || fb->width() > 16384 || fb->height() > 16384) return;
++  try {
++    const int sw = fb->width(), sh = fb->height();
++    const double scale = (std::min)(1.0, (std::min)(640.0 / sw, 480.0 / sh));
++    const int w = (std::max)(1, static_cast<int>(sw * scale));
++    const int h = (std::max)(1, static_cast<int>(sh * scale));
++    std::vector<uint8_t> rgb(w*h*3), row(sw*3);
++    for (int y=0; y<h; ++y) {
++      int sy=y*sh/h, stride;
++      const auto* pixels=fb->getBuffer(core::Rect(0,sy,sw,sy+1), &stride);
++      fb->getPF().rgbFromBuffer(row.data(),pixels,sw);
++      for (int x=0; x<w; ++x)
++        std::copy_n(row.data()+(x*sw/w)*3,3,rgb.data()+(y*w+x)*3);
++    }
++    auto png=plc::encodePreview(rgb,w,h);
++    previewLastCapture=now;
++    if (png.empty()) return;
++    previewPNG.swap(png);
++    if (!previewPending) {
++      previewPending=true;
++      Fl::add_timeout(1.0,savePreviewTimeout,this);
++    }
++  } catch (const std::exception& e) { vlog.error("PLC preview: %s",e.what()); }
++}
++
++void CConn::savePreviewTimeout(void* data)
++{
++  auto* cc=static_cast<CConn*>(data);
++  cc->previewPending=false;
++  if (should_disconnect() || cc->previewSaved || cc->previewPNG.empty()) return;
++  cc->previewSaved=plc::replacePreview(plcPreviewPath.getValueStr(),cc->previewPNG);
++  if (!cc->previewSaved) vlog.error("PLC preview: could not replace PNG");
++  cc->previewPNG.clear();
++}
++
+ // The rest of the callbacks are fairly self-explanatory...
+ 
+ void CConn::bell()
+@@ -522,6 +592,11 @@ void CConn::resizeFramebuffer()
+ {
+   if (!firstCompleteFrame)
+     initialCoverage.clear();
++  if (previewPending) {
++    Fl::remove_timeout(savePreviewTimeout, this);
++    previewPending = false;
++    previewPNG.clear();
++  }
+   desktop->resizeFramebuffer(server.width(), server.height());
+ }
+ 
+diff --git a/vncviewer/CConn.h b/vncviewer/CConn.h
+index bcfc239..0ed0316 100644
+--- a/vncviewer/CConn.h
++++ b/vncviewer/CConn.h
+@@ -21,6 +21,9 @@
+ #define __CCONN_H__
+ 
+ #include <FL/Fl.H>
++#include <vector>
++#include <cstdint>
++#include <chrono>
+ 
+ #include <rfb/CConnection.h>
+ #include <core/Region.h>
+@@ -97,6 +100,8 @@ private:
+   static void handleOptions(void *data);
+ 
+   static void handleUpdateTimeout(void *data);
++  static void savePreviewTimeout(void *data);
++  void capturePreview();
+ 
+ private:
+   std::string serverHost;
+@@ -107,6 +112,10 @@ private:
+   DesktopWindow *persistentWindow;
+   bool firstCompleteFrame;
+   core::Region initialCoverage;
++  bool previewSaved = false;
++  bool previewPending = false;
++  std::vector<uint8_t> previewPNG;
++  std::chrono::steady_clock::time_point previewLastCapture{};
+ 
+   unsigned updateCount;
+   unsigned pixelCount;
+diff --git a/vncviewer/CMakeLists.txt b/vncviewer/CMakeLists.txt
+index 4ffc42b..e097259 100644
+--- a/vncviewer/CMakeLists.txt
++++ b/vncviewer/CMakeLists.txt
+@@ -12,6 +12,8 @@ add_executable(vncviewer
+   fltk/theme.cxx
+   BaseTouchHandler.cxx
+   CConn.cxx
++  PlcTcp.cxx
++  PlcPreview.cxx
+   DesktopWindow.cxx
+   EmulateMB.cxx
+   UserDialog.cxx
+@@ -55,7 +57,8 @@ endif()
+ target_include_directories(vncviewer SYSTEM PUBLIC ${FLTK_INCLUDE_DIR})
+ target_include_directories(vncviewer SYSTEM PUBLIC ${Intl_INCLUDE_DIR})
+ target_include_directories(vncviewer PUBLIC ${CMAKE_SOURCE_DIR}/common)
+-target_link_libraries(vncviewer core rfb network rdr)
++target_link_libraries(vncviewer core rfb network rdr ${ZLIB_LIBRARIES})
++target_include_directories(vncviewer SYSTEM PRIVATE ${ZLIB_INCLUDE_DIRS})
+ target_link_libraries(vncviewer ${FLTK_LIBRARIES} ${Intl_LIBRARIES})
+ 
+ if(WIN32)
+diff --git a/vncviewer/PlcPreview.cxx b/vncviewer/PlcPreview.cxx
+new file mode 100644
+index 0000000..f78d377
+--- /dev/null
++++ b/vncviewer/PlcPreview.cxx
+@@ -0,0 +1,50 @@
++// GPL-2.0-or-later
++#include "PlcPreview.h"
++#include <zlib.h>
++#include <algorithm>
++#include <cstdio>
++#ifdef _WIN32
++#include <windows.h>
++#else
++#include <unistd.h>
++#endif
++namespace {
++void be32(std::vector<uint8_t>& v, uint32_t n) { for(int i=24;i>=0;i-=8) v.push_back((n>>i)&255); }
++void chunk(std::vector<uint8_t>& out,const char* type,const std::vector<uint8_t>& data){
++  be32(out,data.size());size_t pos=out.size();out.insert(out.end(),type,type+4);out.insert(out.end(),data.begin(),data.end());be32(out,crc32(0,out.data()+pos,out.size()-pos));
++}
++#ifdef _WIN32
++std::wstring wide(const std::string& s){ int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.c_str(),-1,nullptr,0); if(n<=0)return {};std::wstring w(n,L'\0');MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.c_str(),-1,&w[0],n);w.resize(n-1);return w; }
++#endif
++}
++namespace plc {
++std::vector<uint8_t> encodePreview(const std::vector<uint8_t>& rgb,unsigned w,unsigned h){
++  if(!w||!h||w>640||h>480||rgb.size()!=size_t(w)*h*3||std::none_of(rgb.begin(),rgb.end(),[](uint8_t n){return n!=0;}))return {};
++  std::vector<uint8_t> raw; raw.reserve((w*3+1)*h);
++  for(unsigned y=0;y<h;y++){raw.push_back(0);raw.insert(raw.end(),rgb.begin()+y*w*3,rgb.begin()+(y+1)*w*3);}
++  uLongf len=compressBound(raw.size());std::vector<uint8_t> zipped(len);
++  if(compress2(zipped.data(),&len,raw.data(),raw.size(),Z_BEST_SPEED)!=Z_OK)return {};
++  zipped.resize(len);std::vector<uint8_t> out={137,80,78,71,13,10,26,10},header;be32(header,w);be32(header,h);header.insert(header.end(),{8,2,0,0,0});chunk(out,"IHDR",header);chunk(out,"IDAT",zipped);chunk(out,"IEND",{});return out;
++}
++bool replacePreview(const std::string& path,const std::vector<uint8_t>& png){
++  if(path.empty()||png.empty())return false;
++#ifdef _WIN32
++  auto dest=wide(path); if(dest.empty())return false; auto tmp=dest+L".pending-"+std::to_wstring(GetCurrentProcessId());
++  FILE* f=_wfopen(tmp.c_str(),L"wb");if(!f)return false;
++#else
++  auto tmp=path+".pending-XXXXXX";int fd=mkstemp(&tmp[0]);if(fd<0)return false;FILE* f=fdopen(fd,"wb");if(!f){close(fd);unlink(tmp.c_str());return false;}
++#endif
++  bool ok=fwrite(png.data(),1,png.size(),f)==png.size();if(fflush(f)!=0)ok=false;
++#ifdef _WIN32
++  if(fclose(f)!=0)ok=false;
++  if(ok)ok=MoveFileExW(tmp.c_str(),dest.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
++  if(!ok)DeleteFileW(tmp.c_str());
++#else
++  if(fsync(fileno(f))!=0)ok=false;
++  if(fclose(f)!=0)ok=false;
++  if(ok)ok=rename(tmp.c_str(),path.c_str())==0;
++  if(!ok)unlink(tmp.c_str());
++#endif
++  return ok;
++}
++}
+diff --git a/vncviewer/PlcPreview.h b/vncviewer/PlcPreview.h
+new file mode 100644
+index 0000000..36e8509
+--- /dev/null
++++ b/vncviewer/PlcPreview.h
+@@ -0,0 +1,11 @@
++// GPL-2.0-or-later
++#pragma once
++#include <string>
++#include <vector>
++#include <cstdint>
++namespace plc {
++// RGB24, no overlays. Returns empty on invalid or black frame.
++std::vector<uint8_t> encodePreview(const std::vector<uint8_t>& rgb, unsigned w, unsigned h);
++// Same-directory atomic replacement; previous preview survives failure.
++bool replacePreview(const std::string& path, const std::vector<uint8_t>& png);
++}
+diff --git a/vncviewer/PlcTcp.cxx b/vncviewer/PlcTcp.cxx
+new file mode 100644
+index 0000000..27863c6
+--- /dev/null
++++ b/vncviewer/PlcTcp.cxx
+@@ -0,0 +1,69 @@
++// GPL-2.0-or-later
++#include "PlcTcp.h"
++#ifdef _WIN32
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#else
++#include <sys/socket.h>
++#include <sys/select.h>
++#include <netdb.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <cerrno>
++#endif
++#include <climits>
++#include <cstring>
++namespace {
++#ifdef _WIN32
++int lastError() { return WSAGetLastError(); }
++void closeFd(int fd) { closesocket(fd); }
++bool inProgress(int e) { return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS; }
++bool nonblock(int fd) { u_long one=1; return ioctlsocket(fd,FIONBIO,&one)==0; }
++#else
++int lastError() { return errno; }
++void closeFd(int fd) { close(fd); }
++bool inProgress(int e) { return e == EINPROGRESS || e == EWOULDBLOCK; }
++bool nonblock(int fd) { int f=fcntl(fd,F_GETFL); return f>=0 && fcntl(fd,F_SETFL,f|O_NONBLOCK)==0 && fcntl(fd,F_SETFD,FD_CLOEXEC)==0; }
++#endif
++}
++namespace plc {
++TcpAttempt::TcpAttempt(const std::string& ip, int port): fd(-1),status(Failed) {
++  if(port<1 || port>65535) { message="Invalid PLC port"; return; }
++  addrinfo hints={}; hints.ai_family=AF_UNSPEC; hints.ai_socktype=SOCK_STREAM; hints.ai_flags=AI_NUMERICHOST|AI_NUMERICSERV;
++  addrinfo* ai=nullptr;
++  if(getaddrinfo(ip.c_str(),std::to_string(port).c_str(),&hints,&ai)!=0) { message="Invalid numeric PLC IP"; return; }
++#ifdef _WIN32
++  SOCKET s=socket(ai->ai_family,ai->ai_socktype,ai->ai_protocol);
++  if(s!=INVALID_SOCKET && s<=INT_MAX) fd=static_cast<int>(s);
++  else if(s!=INVALID_SOCKET) closesocket(s);
++#else
++  fd=socket(ai->ai_family,ai->ai_socktype,ai->ai_protocol);
++  if(fd>=FD_SETSIZE) {closeFd(fd);fd=-1;}
++#endif
++  if(fd<0 || !nonblock(fd)) { message="Cannot create nonblocking socket"; freeaddrinfo(ai); return; }
++  int r=::connect(fd,ai->ai_addr,static_cast<socklen_t>(ai->ai_addrlen));
++  int e=r==0?0:lastError(); freeaddrinfo(ai);
++  if(r==0) status=Connected;
++  else if(inProgress(e)) status=Pending;
++  else message="TCP connect failed ("+std::to_string(e)+")";
++}
++TcpAttempt::~TcpAttempt(){ if(fd>=0) closeFd(fd); }
++TcpAttempt::State TcpAttempt::poll(){
++  if(status!=Pending) return status;
++  fd_set w,x; FD_ZERO(&w);FD_ZERO(&x);FD_SET(fd,&w);FD_SET(fd,&x); timeval t={};
++  int n=select(fd+1,nullptr,&w,&x,&t);
++  if(n==0) return status;
++  if(n<0) {
++#ifndef _WIN32
++    if(errno==EINTR) return status;
++#endif
++    status=Failed;message="TCP select failed";return status;
++  }
++  int e=0; socklen_t len=sizeof(e);
++  if(getsockopt(fd,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&e),&len)!=0) e=lastError();
++  if(e==0) status=Connected;
++  else {status=Failed;message="TCP connect failed ("+std::to_string(e)+")";}
++  return status;
++}
++int TcpAttempt::take(){ if(status!=Connected) return -1; int s=fd;fd=-1;status=Failed;return s; }
++}
+diff --git a/vncviewer/PlcTcp.h b/vncviewer/PlcTcp.h
+new file mode 100644
+index 0000000..c88dafe
+--- /dev/null
++++ b/vncviewer/PlcTcp.h
+@@ -0,0 +1,21 @@
++// Z-Passage extension, GPL-2.0-or-later. Kept separate from upstream RFB code.
++#pragma once
++#include <string>
++namespace plc {
++// Numeric IP only; no blocking DNS. Caller polls at intervals from UI event loop.
++class TcpAttempt {
++public:
++  TcpAttempt(const std::string& ip, int port);
++  ~TcpAttempt();
++  TcpAttempt(const TcpAttempt&) = delete;
++  TcpAttempt& operator=(const TcpAttempt&) = delete;
++  enum State { Pending, Connected, Failed };
++  State poll();
++  int take();
++  const std::string& error() const { return message; }
++private:
++  int fd;
++  State status;
++  std::string message;
++};
++}
+diff --git a/vncviewer/parameters.cxx b/vncviewer/parameters.cxx
+index 4c3b5e7..422e4a5 100644
+--- a/vncviewer/parameters.cxx
++++ b/vncviewer/parameters.cxx
+@@ -95,6 +95,9 @@ core::BoolParameter
+                       "Keep a PLC session window open and retry transport failures",
+                       false);
+ 
++core::StringParameter
++  plcPreviewPath("PLCPreviewPath", "Local PNG preview destination for PLC sessions", "");
++
+ core::StringParameter
+   passwordFile("PasswordFile",
+                "Password file for VNC authentication",
+diff --git a/vncviewer/parameters.h b/vncviewer/parameters.h
+index d28b32d..2f65fb3 100644
+--- a/vncviewer/parameters.h
++++ b/vncviewer/parameters.h
+@@ -78,6 +78,7 @@ extern core::BoolParameter fullscreenSystemKeys;
+ extern core::BoolParameter alertOnFatalError;
+ extern core::BoolParameter reconnectOnError;
+ extern core::BoolParameter plcPersistentWindow;
++extern core::StringParameter plcPreviewPath;
+ 
+ #ifndef WIN32
+ extern core::StringParameter via;

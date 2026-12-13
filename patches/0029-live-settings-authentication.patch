@@ -1,0 +1,804 @@
+diff --git a/FORK_CHANGES.md b/FORK_CHANGES.md
+index d13b64d..8459a12 100644
+--- a/FORK_CHANGES.md
++++ b/FORK_CHANGES.md
+@@ -32,6 +32,9 @@ Historical dates below are the dates of the archived patches, not an independent
+ | 0024-dedicated-plc-engine.patch | 2026-12-01 |
+ | 0025-licence-notices.patch | 2026-12-02 |
+ | 0026-quality-local-scaling.patch | 2026-12-09 |
++| 0027-plc-maximized-window.patch | 2026-12-09 |
++| 0028-z-passage-branding.patch | 2026-12-11 |
++| 0029-live-settings-authentication.patch | 2026-12-11 |
+ 
+ ## Modified upstream files
+ - `common/core/xdgdirs.cxx`
+@@ -65,6 +68,8 @@ Historical dates below are the dates of the archived patches, not an independent
+ - `vncviewer/vncviewer.h`
+ - `vncviewer/vncviewer.rc.in`
+ 
++- `vncviewer/EmulateMB.h`
++
+ ## New fork files
+ - `common/core/PlcNettleCompat.h`
+ - `media/icons/z-passage.ico`
+@@ -76,6 +81,7 @@ Historical dates below are the dates of the archived patches, not an independent
+ - `vncviewer/PlcDiagnostics.cxx`
+ - `vncviewer/PlcDiagnostics.h`
+ - `vncviewer/PlcMenuText.h`
++- `vncviewer/PlcLiveSettings.h`
+ - `vncviewer/PlcNativeDialog.h`
+ - `vncviewer/PlcPreview.cxx`
+ - `vncviewer/PlcPreview.h`
+diff --git a/vncviewer/CConn.cxx b/vncviewer/CConn.cxx
+index 32ccfed..8b6634a 100644
+--- a/vncviewer/CConn.cxx
++++ b/vncviewer/CConn.cxx
+@@ -394,16 +394,17 @@ void CConn::socketEvent(FL_SOCKET fd, void *data)
+   } catch (rfb::auth_cancelled& e) {
+     if (cc->persistentWindow) plcEvent(plc::Event::AuthCancelled);
+     vlog.info("%s", e.what());
+-    if (cc->persistentWindow)
+-      abort_connection("%s", e.what());
+-    else
+-      disconnect();
++    disconnect();
+   } catch (rfb::auth_error& e) {
+     if (cc->persistentWindow) plcEvent(plc::Event::AuthFailed);
+     cc->resetPassword();
+     vlog.error(_("Authentication failed: %s"), e.what());
+-    abort_connection(_("Failed to authenticate with the server. Reason "
+-                       "given by the server:\n\n%s"), e.what());
++#ifdef WIN32
++    if (cc->persistentWindow) plc_auth_failed();
++    else
++#endif
++      abort_connection(_("Failed to authenticate with the server. Reason "
++                         "given by the server:\n\n%s"), e.what());
+   } catch (std::exception& e) {
+     vlog.error("%s", e.what());
+     abort_connection_with_unexpected_error(e);
+@@ -440,7 +441,11 @@ void CConn::getUserPasswd(bool secure, std::string *user,
+                           std::string *password)
+ {
+     startup.pause(plc::StartupDeadline::Clock::now());
+-    try { dlg.getUserPasswd(secure, user, password); }
++    try { dlg.getUserPasswd(secure, user, password);
++#ifdef _WIN32
++      if (persistentWindow) dlg.rememberAttempt(user,*password);
++#endif
++    }
+     catch (...) { startup.resume(plc::StartupDeadline::Clock::now()); throw; }
+     startup.resume(plc::StartupDeadline::Clock::now());
+ }
+@@ -714,6 +719,7 @@ void CConn::updateEncoding()
+ 
+   if (persistentWindow && !allowH264 && encNum == rfb::encodingH264)
+     encNum = rfb::encodingTight;
++  if (noJpeg && encNum == rfb::encodingJPEG) encNum=rfb::encodingTight;
+   if (encNum != -1)
+     setPreferredEncoding(encNum);
+ }
+@@ -748,7 +754,7 @@ void CConn::updateQualityLevel()
+     }
+   }
+ 
+-  setQualityLevel(newQualityLevel);
++  setQualityLevel(noJpeg ? -1 : newQualityLevel);
+ }
+ 
+ void CConn::updatePixelFormat()
+diff --git a/vncviewer/CConn.h b/vncviewer/CConn.h
+index e686638..6bd6c5b 100644
+--- a/vncviewer/CConn.h
++++ b/vncviewer/CConn.h
+@@ -50,6 +50,7 @@ public:
+   std::string connectionInfo();
+ 
+   bool readyForInput() const;
++  void applyLiveOptions() { handleOptions(this); }
+   void requestPreview();
+   unsigned getUpdateCount();
+   unsigned getPixelCount();
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+index 1b01b7c..36d2b68 100644
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -67,6 +67,7 @@
+ #include <dwmapi.h>
+ #include <shellapi.h>
+ #include "PlcMenuText.h"
++#include "PlcNativeDialog.h"
+ #include "PlcToolbarPolicy.h"
+ #include <windowsx.h>
+ #endif
+@@ -823,18 +824,19 @@ void DesktopWindow::setCursorPos(const core::Point& pos)
+ #ifdef WIN32
+ namespace {
+ constexpr UINT_PTR plcMenuSubclass = 0x5a56;
+-enum PlcMenuCommand : unsigned { PlcFit=0x7101, PlcFullscreen, PlcRefresh, PlcInfo, PlcSettings, PlcClose };
++enum PlcMenuCommand : unsigned { PlcFit=0x7101, PlcFullscreen, PlcRefresh, PlcInfo, PlcSettings, PlcViewOnly, PlcClose };
+ static bool isPlcMenuCommand(unsigned command) { return command>=PlcFit && command<=PlcClose; }
+ // A real child HWND overlays the HMI client area; never resize the remote viewport.
+ constexpr int plcToolbarId=0x5a57;
+ constexpr UINT_PTR plcToolbarTimer=1;
+-constexpr int toolbarCount=7;
++constexpr int toolbarCount=8;
+ struct ToolbarState {
+   DesktopWindow* owner;
+   plc::ToolbarPolicy policy;
+   HWND tips=nullptr;
++  std::wstring readonlyTip;
+   int width=0, height=0, down=-1, hover=-1;
+-  bool ready=false, fullscreen=false, fit=false, dark=true;
++  bool ready=false, fullscreen=false, fit=false, readonly=false, dark=true;
+   explicit ToolbarState(DesktopWindow* window):owner(window) {}
+ };
+ static ToolbarState* toolbarState(HWND hwnd) {
+@@ -869,7 +871,8 @@ static void updateToolbarTips(HWND hwnd, ToolbarState* t) {
+                              CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+     if (!t->tips) return;
+     const auto& labels=plc::menuText(plcLanguage.getValueStr());
+-    const wchar_t* names[]={labels.fit,labels.fullscreen,labels.refresh,labels.info,labels.hmiSettings,labels.pin,labels.close};
++    t->readonlyTip=plc::dialogWide(plc::connectionText(plcLanguage.getValueStr(),plc::ConnectionText::ViewOnly));
++    const wchar_t* names[]={labels.fit,labels.fullscreen,labels.refresh,labels.info,labels.hmiSettings,t->readonlyTip.c_str(),labels.pin,labels.close};
+     for (int i=0;i<toolbarCount;++i) {
+       TOOLINFOW ti={}; ti.cbSize=sizeof(ti); ti.uFlags=TTF_SUBCLASS; ti.hwnd=hwnd; ti.uId=i+1;
+       ti.rect=toolRect(i,t->width,t->height); ti.lpszText=const_cast<wchar_t*>(names[i]);
+@@ -917,12 +920,12 @@ static void paintToolbar(HWND hwnd, ToolbarState* t) {
+   const bool high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);
+   if (high) { bg=GetSysColor(COLOR_WINDOW); fg=GetSysColor(COLOR_WINDOWTEXT); }
+   HBRUSH brush=CreateSolidBrush(bg); FillRect(dc,&r,brush); DeleteObject(brush);
+-  const wchar_t* glyphs[]={L"\ue740",L"\ue744",L"\ue72c",L"\ue946",L"\ue713",L"\ue840",L"\ue711"};
++  const wchar_t* glyphs[]={L"\ue740",L"\ue744",L"\ue72c",L"\ue946",L"\ue713",L"\ue890",L"\ue840",L"\ue711"};
+   HFONT font=CreateFontW(-MulDiv(19,toolbarDpi(hwnd),96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe MDL2 Assets");
+   HGDIOBJ prev=SelectObject(dc,font); SetBkMode(dc,TRANSPARENT);
+   for (int i=0;i<toolbarCount;++i) {
+     RECT cell=toolRect(i,r.right,r.bottom);
+-    bool selected=(i==0&&t->fit)||(i==1&&t->fullscreen)||(i==5&&t->policy.pinned);
++    bool selected=(i==0&&t->fit)||(i==1&&t->fullscreen)||(i==5&&t->readonly)||(i==6&&t->policy.pinned);
+     bool disabled=(i==2||i==3)&&!t->ready;
+     if (i==t->hover || selected) {
+       COLORREF fill=high?GetSysColor(COLOR_HIGHLIGHT):(selected?(t->dark?RGB(25,88,80):RGB(199,232,225)):(t->dark?RGB(57,66,70):RGB(225,230,232)));
+@@ -958,9 +961,9 @@ static LRESULT CALLBACK plcToolbarProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
+     if(GetCapture()==hwnd) ReleaseCapture();
+     if(hit>=0&&hit==down) {
+       t->policy.interact(GetTickCount64());
+-      if(hit==5) { t->policy.pinned=!t->policy.pinned; InvalidateRect(hwnd,nullptr,FALSE); }
++      if(hit==6) { t->policy.pinned=!t->policy.pinned; InvalidateRect(hwnd,nullptr,FALSE); }
+       else if((hit!=2&&hit!=3)||t->ready) {
+-        const unsigned commands[]={PlcFit,PlcFullscreen,PlcRefresh,PlcInfo,PlcSettings,0,PlcClose};
++        const unsigned commands[]={PlcFit,PlcFullscreen,PlcRefresh,PlcInfo,PlcSettings,PlcViewOnly,0,PlcClose};
+         t->owner->ungrabKeyboard(); t->owner->queuePlcMenu(commands[hit]);
+       }
+     } return 0;
+@@ -1017,10 +1020,38 @@ void DesktopWindow::updatePlcMenu() {
+   HWND bar=toolbarFor(fl_xid(this)); if(!bar) return;
+   auto* t=toolbarState(bar); if(!t) return;
+   bool ready=cc&&cc->readyForInput(), full=fullscreen_active(), fit=bool(plcFitWindow), dark=plcDarkTheme();
+-  bool changed=t->ready!=ready||t->fullscreen!=full||t->fit!=fit||t->dark!=dark;
+-  t->ready=ready; t->fullscreen=full; t->fit=fit; t->dark=dark;
++  bool changed=t->ready!=ready||t->fullscreen!=full||t->fit!=fit||t->dark!=dark||t->readonly!=bool(viewOnly);
++  t->ready=ready; t->fullscreen=full; t->fit=fit; t->dark=dark; t->readonly=bool(viewOnly);
+   if(changed&&t->policy.visible) InvalidateRect(bar,nullptr,FALSE);
+ }
++void DesktopWindow::prepareViewOnly() {
++  if (viewport) viewport->prepareViewOnly();
++  ungrabKeyboard();
++}
++void DesktopWindow::applyLiveOptions() {
++  if (viewport) {
++    viewport->applyLiveOptions();
++    if (!plcFitWindow) viewport->resize(0,0,viewport->nativeWidth(),viewport->nativeHeight());
++  }
++  if (cc && cc->readyForInput()) cc->applyLiveOptions();
++  repositionWidgets(); redraw(); updatePlcMenu();
++}
++static bool persistViewOnly(bool value) {
++  const auto id=plcProfileId.getValueStr();
++  if (id.size()!=32 || id.find_first_not_of("0123456789abcdef")!=std::string::npos) return false;
++  wchar_t path[32768]; DWORD n=GetModuleFileNameW(nullptr,path,32768);
++  if (!n || n>=32768) return false;
++  std::wstring exe(path,n);
++  auto slash=exe.find_last_of(L"\\/"); if(slash==std::wstring::npos) return false;
++  exe.resize(slash); slash=exe.find_last_of(L"\\/"); if(slash==std::wstring::npos) return false;
++  exe=exe.substr(0,slash+1)+L"Z-Passage.exe";
++  std::wstring args=L"\""+exe+L"\" --set-view-only "+std::wstring(id.begin(),id.end())+(value?L" 1":L" 0");
++  STARTUPINFOW si={}; si.cb=sizeof(si); PROCESS_INFORMATION pi={};
++  if(!CreateProcessW(exe.c_str(),&args[0],nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi)) return false;
++  CloseHandle(pi.hThread); DWORD code=1;
++  bool ok=WaitForSingleObject(pi.hProcess,5000)==WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess,&code) && code==0;
++  CloseHandle(pi.hProcess); return ok;
++}
+ void DesktopWindow::showPlcMenu() {
+   if(!shown()) return;
+   HWND bar=ensureToolbar(fl_xid(this),this); if(!bar) return;
+@@ -1117,6 +1148,13 @@ void DesktopWindow::handlePlcMenu(void* data) {
+     }
+     break;
+   }
++  case PlcViewOnly: {
++    const bool next=!bool(viewOnly);
++    if (next) { self->prepareViewOnly(); viewOnly.setParam(true); }
++    if (persistViewOnly(next)) { viewOnly.setParam(next); self->applyLiveOptions(); }
++    else plc::nativeMessage(fl_xid(self),"Z-Passage",plcText("Spremanje postavke nije potvrđeno.","Setting could not be saved."),MB_OK|MB_ICONWARNING);
++    break;
++  }
+   case PlcClose: disconnect(); return;
+   default: return;
+   }
+@@ -2001,7 +2039,7 @@ void DesktopWindow::grabKeyboard()
+ 
+   // FIXME: Push this stuff into FLTK.
+ 
+-  if (keyboardGrabbed || !cc || !cc->readyForInput())
++  if (viewOnly || keyboardGrabbed || !cc || !cc->readyForInput())
+     return;
+ 
+   if (!hasFocus())
+diff --git a/vncviewer/DesktopWindow.h b/vncviewer/DesktopWindow.h
+index 7380384..5357254 100644
+--- a/vncviewer/DesktopWindow.h
++++ b/vncviewer/DesktopWindow.h
+@@ -98,6 +98,8 @@ public:
+   void showPlcMenu();
+   void queuePlcMenu(unsigned action);
+   void updatePlcMenu();
++  void prepareViewOnly();
++  void applyLiveOptions();
+   void restorePlcPlacement();
+   void savePlcPlacement();
+ #endif
+diff --git a/vncviewer/EmulateMB.h b/vncviewer/EmulateMB.h
+index 393655e..b4bdf36 100644
+--- a/vncviewer/EmulateMB.h
++++ b/vncviewer/EmulateMB.h
+@@ -1,3 +1,4 @@
++// Modified for Z-Passage by Zele-Tech; this notice added 2026-12-11.
+ /* Copyright 2020 Alex Tanskanen for Cendio AB
+  *
+  * This is free software; you can redistribute it and/or modify
+@@ -25,6 +26,7 @@
+ class EmulateMB : public core::Timer::Callback {
+ public:
+   EmulateMB();
++  void resetEmulation() { timer.stop(); state=0; emulatedButtonMask=0; lastButtonMask=0; }
+ 
+   void filterPointerEvent(const core::Point& pos, uint16_t buttonMask);
+ 
+diff --git a/vncviewer/PlcAuthDialog.h b/vncviewer/PlcAuthDialog.h
+index b015b4d..93f1a9a 100644
+--- a/vncviewer/PlcAuthDialog.h
++++ b/vncviewer/PlcAuthDialog.h
+@@ -21,7 +21,7 @@ inline bool authDark() {
+   return theme=="dark" || (theme=="system" && light==0);
+ }
+ inline Fl_Color authColor(COLORREF color) { return fl_rgb_color(GetRValue(color),GetGValue(color),GetBValue(color)); }
+-inline bool promptPassword(bool secure, std::string* user, std::string& password, bool allowSave) {
++inline bool promptPassword(bool secure, std::string* user, std::string& password, bool allowSave, bool editing=false) {
+   auto lang=plcLanguage.getValueStr();
+   auto t=[&](AuthText key){ return authText(lang,key); };
+   const bool dark=authDark();
+@@ -35,7 +35,7 @@ inline bool promptPassword(bool secure, std::string* user, std::string& password
+   const Fl_Color accent=high?button:dark?fl_rgb_color(29,104,92):fl_rgb_color(193,231,223);
+   Fl_Window win(530,user?365:315,"Z-Passage");
+   win.color(bg); win.set_modal();
+-  Fl_Box title(24,16,482,32,t(AuthText::Title)); title.align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE); title.labelsize(22); title.labelfont(FL_HELVETICA_BOLD); title.labelcolor(fg);
++  Fl_Box title(24,16,482,32,t(editing?AuthText::Edit:AuthText::Title)); title.align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE); title.labelsize(22); title.labelfont(FL_HELVETICA_BOLD); title.labelcolor(fg);
+   Fl_Box profile(24,52,482,26); profile.copy_label(plcProfileName.getValueStr().c_str()); profile.align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE|FL_ALIGN_CLIP); profile.labelcolor(fg);
+   Fl_Box security(24,80,482,24,t(secure?AuthText::Secure:AuthText::Insecure)); security.align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE); security.labelcolor(fg);
+   int y=112;
+@@ -44,7 +44,7 @@ inline bool promptPassword(bool secure, std::string* user, std::string& password
+   Fl_Input input(24,y+20,482,34,t(AuthText::Password)); input.type(FL_SECRET_INPUT); input.maximum_size(1024); input.color(field); input.textcolor(fg); input.labelcolor(fg); input.cursor_color(fg); input.align(FL_ALIGN_TOP_LEFT);
+   Fl_Check_Button reveal(24,y+60,482,26,t(AuthText::Reveal)); reveal.labelcolor(fg); reveal.color(field); reveal.selection_color(accent);
+   reveal.callback([](Fl_Widget* w,void* data){ auto* in=static_cast<Fl_Input*>(data); in->type(static_cast<Fl_Check_Button*>(w)->value()?FL_NORMAL_INPUT:FL_SECRET_INPUT); in->redraw(); },&input);
+-  Fl_Check_Button save(24,y+90,482,26,t(AuthText::Save)); save.labelcolor(fg); save.color(field); save.selection_color(accent); save.value(0);
++  Fl_Check_Button save(24,y+90,482,26,t(AuthText::Save)); save.labelcolor(fg); save.color(field); save.selection_color(accent); save.value(editing && allowSave ? 1 : 0);
+   Fl_Box session(24,y+90,482,26,t(AuthText::UserSession)); session.align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE|FL_ALIGN_WRAP); session.labelcolor(fg);
+   if(user) save.hide(); else session.hide();
+   if(!allowSave && !user) save.deactivate();
+diff --git a/vncviewer/PlcAuthText.h b/vncviewer/PlcAuthText.h
+index 5078c2e..936c615 100644
+--- a/vncviewer/PlcAuthText.h
++++ b/vncviewer/PlcAuthText.h
+@@ -4,7 +4,7 @@
+ #pragma once
+ #include <string>
+ namespace plc {
+-enum class AuthText { Title, Password, Username, Reveal, Save, Connect, Cancel, Insecure, Secure, SaveUnconfirmed, UserSession };
++enum class AuthText { Title, Password, Username, Reveal, Save, Connect, Cancel, Insecure, Secure, SaveUnconfirmed, UserSession, FailedTitle, Failed, Retry, Edit };
+ inline const char* authText(const std::string& lang, AuthText key) {
+   static const char* codes[]={"hr","en","de","fr","es","pt","pl","sl","it","cs","tr","ru","nl","hu"};
+   static const char* const labels[][14]={
+@@ -19,6 +19,10 @@ inline const char* authText(const std::string& lang, AuthText key) {
+     {"Veza je zaštićena", "Connection is secure", "Verbindung ist sicher", "Connexion sécurisée", "Conexión segura", "Ligação segura", "Połączenie jest bezpieczne", "Povezava je varna", "Connessione sicura", "Připojení je zabezpečeno", "Bağlantı güvenli", "Соединение защищено", "Verbinding is beveiligd", "A kapcsolat biztonságos"},
+     {"Spremanje lozinke nije potvrđeno. Veza ostaje aktivna.", "Password saving could not be confirmed. Connection remains active.", "Passwortspeicherung nicht bestätigt. Verbindung bleibt aktiv.", "Enregistrement non confirmé. La connexion reste active.", "Guardado no confirmado. La conexión sigue activa.", "Gravação não confirmada. A ligação mantém-se ativa.", "Nie potwierdzono zapisu hasła. Połączenie pozostaje aktywne.", "Shranjevanje gesla ni potrjeno. Povezava ostaja aktivna.", "Salvataggio non confermato. La connessione resta attiva.", "Uložení hesla nebylo potvrzeno. Připojení zůstává aktivní.", "Parola kaydı doğrulanamadı. Bağlantı etkin kalır.", "Сохранение пароля не подтверждено. Соединение остаётся активным.", "Opslaan niet bevestigd. Verbinding blijft actief.", "A jelszó mentése nem igazolt. A kapcsolat aktív marad."},
+     {"Prijava s korisničkim imenom vrijedi samo za ovu sesiju.", "Username sign-in is for this session only.", "Benutzeranmeldung gilt nur für diese Sitzung.", "Connexion avec identifiant pour cette session uniquement.", "Inicio con usuario solo para esta sesión.", "Início com utilizador apenas nesta sessão.", "Logowanie z nazwą użytkownika tylko w tej sesji.", "Prijava z uporabniškim imenom le za to sejo.", "Accesso con nome utente solo per questa sessione.", "Přihlášení uživatele pouze pro tuto relaci.", "Kullanıcı adıyla giriş yalnızca bu oturum için.", "Вход с именем пользователя только для этого сеанса.", "Aanmelden met gebruikersnaam alleen voor deze sessie.", "Felhasználónévvel csak erre a munkamenetre."},
++    {"Neuspješna prijava", "Authentication failed", "Anmeldung fehlgeschlagen", "Échec de la connexion", "Error de autenticación", "Falha de autenticação", "Logowanie nieudane", "Prijava ni uspela", "Accesso non riuscito", "Přihlášení se nezdařilo", "Oturum açılamadı", "Ошибка входа", "Aanmelden mislukt", "Sikertelen bejelentkezés"},
++    {"Provjeri lozinku za ovaj PLC i pokušaj ponovno.", "Check the password for this PLC and try again.", "Prüfen Sie das Passwort für diesen PLC.", "Vérifiez le mot de passe de ce PLC.", "Comprueba la contraseña de este PLC.", "Verifique a palavra-passe deste PLC.", "Sprawdź hasło tego PLC.", "Preveri geslo za ta PLC.", "Controlla la password di questo PLC.", "Zkontrolujte heslo tohoto PLC.", "Bu PLC için parolayı kontrol edin.", "Проверьте пароль этого ПЛК.", "Controleer het wachtwoord van deze PLC.", "Ellenőrizze a PLC jelszavát."},
++    {"Ponovi", "Retry", "Erneut versuchen", "Réessayer", "Reintentar", "Tentar novamente", "Ponów", "Ponovi", "Riprova", "Opakovat", "Tekrar dene", "Повторить", "Opnieuw proberen", "Újra"},
++    {"Uredi lozinku", "Edit password", "Passwort ändern", "Modifier le mot de passe", "Editar contraseña", "Editar palavra-passe", "Edytuj hasło", "Uredi geslo", "Modifica password", "Upravit heslo", "Parolayı düzenle", "Изменить пароль", "Wachtwoord wijzigen", "Jelszó módosítása"},
+   };
+   unsigned i=1; for(unsigned n=0;n<14;++n) if(lang==codes[n]) { i=n; break; }
+   return labels[static_cast<unsigned>(key)][i];
+diff --git a/vncviewer/PlcAuthWin.h b/vncviewer/PlcAuthWin.h
+index 67b7a3d..2901e1d 100644
+--- a/vncviewer/PlcAuthWin.h
++++ b/vncviewer/PlcAuthWin.h
+@@ -19,7 +19,7 @@ inline void erasePassword(std::string& value) {
+   if(!value.empty()) SecureZeroMemory(&value[0],value.size());
+   value.clear();
+ }
+-inline bool saveAuthenticatedPassword(const std::string& password) {
++inline bool saveAuthenticatedPassword(const std::string& password,bool replaceExisting=false) {
+   const auto id=plcProfileId.getValueStr();
+   const auto endpoint=plcCredentialTarget.getValueStr();
+   if(id.size()!=32 || id.find_first_not_of("0123456789abcdef")!=std::string::npos ||
+@@ -48,7 +48,7 @@ inline bool saveAuthenticatedPassword(const std::string& password) {
+   if(file==INVALID_HANDLE_VALUE) return false; // Never delete a file we did not create.
+   bool success=false;
+   if(written) {
+-    std::wstring args=L"\""+exe+L"\" --save-hmi-password "+std::wstring(id.begin(),id.end())+L" "+token+L" "+authWide(endpoint);
++    std::wstring args=L"\""+exe+L"\" --save-hmi-password "+std::wstring(id.begin(),id.end())+L" "+token+L" "+authWide(endpoint)+(replaceExisting?L" --replace-existing":L"");
+     STARTUPINFOW startup={}; startup.cb=sizeof(startup);
+     PROCESS_INFORMATION process={};
+     if(CreateProcessW(exe.c_str(),&args[0],nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&startup,&process)) {
+diff --git a/vncviewer/PlcLiveSettings.h b/vncviewer/PlcLiveSettings.h
+new file mode 100644
+index 0000000..4f96b93
+--- /dev/null
++++ b/vncviewer/PlcLiveSettings.h
+@@ -0,0 +1,37 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Z-Passage contribution by Zele-Tech (2026).
++#pragma once
++#include <map>
++#include <string>
++#include <sstream>
++#include <set>
++namespace plc {
++using LiveOptions=std::map<std::string,std::string>;
++inline bool parseLiveOptions(const std::string& raw,LiveOptions& result) {
++  static const std::set<std::string> bools={"AlwaysCursor","ViewOnly","AcceptClipboard","SendClipboard","AutoSelect","PLCFitWindow","FullColor","NoJPEG","CustomCompressLevel","EmulateMiddleButton","FullscreenSystemKeys","PLCAutoReconnect"};
++  static const std::map<std::string,std::pair<int,int>> nums={{"LowColorLevel",{0,2}},{"QualityLevel",{0,9}},{"CompressLevel",{0,9}},{"PointerEventInterval",{0,1000}},{"PLCRetrySeconds",{2,10}},{"PLCRetryLimit",{0,20}}};
++  if(raw.empty()||raw.size()>4096||raw.back()!='\n') return false;
++  LiveOptions parsed; std::istringstream in(raw); std::string line;
++  while(std::getline(in,line)) {
++    const auto split=line.find('='); if(split==std::string::npos) return false;
++    const auto key=line.substr(0,split),v=line.substr(split+1);
++    if(parsed.count(key)) return false;
++    if(bools.count(key)) { if(v!="0"&&v!="1") return false; }
++    else if(nums.count(key)) {
++      if(v.empty()||v.size()>4||v.find_first_not_of("0123456789")!=std::string::npos) return false;
++      int n=std::stoi(v); auto range=nums.at(key); if(n<range.first||n>range.second) return false;
++      if(key=="PLCRetrySeconds"&&n!=2&&n!=5&&n!=10) return false;
++      if(key=="PLCRetryLimit"&&n!=0&&n!=5&&n!=10&&n!=20) return false;
++    } else if(key=="CursorType") { if(v!="Dot"&&v!="System") return false; }
++    else if(key=="PreferredEncoding") { if(v!="Tight"&&v!="JPEG"&&v!="ZRLE"&&v!="Hextile"&&v!="H.264"&&v!="Raw") return false; }
++    else if(key=="ShortcutModifiers") {
++      std::istringstream items(v); std::string item; std::set<std::string> seen;
++      while(std::getline(items,item,',')) if((item!="Ctrl"&&item!="Shift"&&item!="Alt"&&item!="Super")||!seen.insert(item).second) return false;
++      if(seen.empty()||v.back()==',') return false;
++    } else return false;
++    parsed.emplace(key,v);
++  }
++  if(parsed.size()!=bools.size()+nums.size()+3) return false;
++  result.swap(parsed); return true;
++}
++}
+diff --git a/vncviewer/PlcMenuText.h b/vncviewer/PlcMenuText.h
+index b29cbce..c0dad06 100644
+--- a/vncviewer/PlcMenuText.h
++++ b/vncviewer/PlcMenuText.h
+@@ -10,18 +10,18 @@ inline const MenuText& menuText(const std::string& lang) {
+   static const MenuText labels[] = {
+     {"en",L"View",L"Connection",L"Settings",L"Fit to window",L"Full screen (F11)",L"Refresh screen",L"Connection information",L"Close HMI",L"Open HMI settings",L"Local menu (F8)",L"Cannot open HMI settings.",L"Changes to saved settings apply to new sessions.",L"Pin toolbar"},
+     {"hr",L"Prikaz",L"Veza",L"Postavke",L"Prilagodi prozoru",L"Cijeli zaslon (F11)",L"Osvježi prikaz",L"Informacije o vezi",L"Zatvori HMI",L"Otvori postavke HMI-ja",L"Lokalni izbornik (F8)",L"Postavke HMI-ja se ne mogu otvoriti.",L"Promjene spremljenih postavki vrijede za nove sesije.",L"Prikvači alatnu traku"},
+-    {"de",L"Ansicht",L"Verbindung",L"Einstellungen",L"An Fenster anpassen",L"Vollbild (F11)",L"Anzeige aktualisieren",L"Verbindungsinformationen",L"HMI schließen",L"HMI-Einstellungen öffnen",L"Lokales Menü (F8)",L"HMI-Einstellungen können nicht geöffnet werden.",L"Gespeicherte Einstellungen gelten für neue Sitzungen.",L"Symbolleiste anheften"},
+-    {"fr",L"Affichage",L"Connexion",L"Paramètres",L"Adapter à la fenêtre",L"Plein écran (F11)",L"Actualiser l’affichage",L"Informations de connexion",L"Fermer HMI",L"Ouvrir les paramètres HMI",L"Menu local (F8)",L"Impossible d’ouvrir les paramètres HMI.",L"Les paramètres enregistrés s’appliquent aux nouvelles sessions.",L"Épingler la barre d’outils"},
+-    {"es",L"Vista",L"Conexión",L"Ajustes",L"Ajustar a la ventana",L"Pantalla completa (F11)",L"Actualizar pantalla",L"Información de conexión",L"Cerrar HMI",L"Abrir ajustes HMI",L"Menú local (F8)",L"No se pueden abrir los ajustes HMI.",L"Los ajustes guardados se aplican a nuevas sesiones.",L"Fijar barra de herramientas"},
+-    {"pt",L"Vista",L"Ligação",L"Definições",L"Ajustar à janela",L"Ecrã inteiro (F11)",L"Atualizar ecrã",L"Informações de ligação",L"Fechar HMI",L"Abrir definições HMI",L"Menu local (F8)",L"Não foi possível abrir as definições HMI.",L"As definições guardadas aplicam-se a novas sessões.",L"Fixar barra de ferramentas"},
+-    {"pl",L"Widok",L"Połączenie",L"Ustawienia",L"Dopasuj do okna",L"Pełny ekran (F11)",L"Odśwież ekran",L"Informacje o połączeniu",L"Zamknij HMI",L"Otwórz ustawienia HMI",L"Menu lokalne (F8)",L"Nie można otworzyć ustawień HMI.",L"Zapisane ustawienia dotyczą nowych sesji.",L"Przypnij pasek narzędzi"},
+-    {"sl",L"Prikaz",L"Povezava",L"Nastavitve",L"Prilagodi oknu",L"Celozaslonsko (F11)",L"Osveži prikaz",L"Podatki o povezavi",L"Zapri HMI",L"Odpri nastavitve HMI",L"Lokalni meni (F8)",L"Nastavitev HMI ni mogoče odpreti.",L"Shranjene nastavitve veljajo za nove seje.",L"Pripni orodno vrstico"},
+-    {"it",L"Visualizza",L"Connessione",L"Impostazioni",L"Adatta alla finestra",L"Schermo intero (F11)",L"Aggiorna schermo",L"Informazioni connessione",L"Chiudi HMI",L"Apri impostazioni HMI",L"Menu locale (F8)",L"Impossibile aprire le impostazioni HMI.",L"Le impostazioni salvate valgono per le nuove sessioni.",L"Fissa barra degli strumenti"},
+-    {"cs",L"Zobrazení",L"Připojení",L"Nastavení",L"Přizpůsobit oknu",L"Celá obrazovka (F11)",L"Obnovit obrazovku",L"Informace o připojení",L"Zavřít HMI",L"Otevřít nastavení HMI",L"Místní nabídka (F8)",L"Nelze otevřít nastavení HMI.",L"Uložená nastavení platí pro nové relace.",L"Připnout panel nástrojů"},
+-    {"tr",L"Görünüm",L"Bağlantı",L"Ayarlar",L"Pencereye sığdır",L"Tam ekran (F11)",L"Ekranı yenile",L"Bağlantı bilgileri",L"HMI kapat",L"HMI ayarlarını aç",L"Yerel menü (F8)",L"HMI ayarları açılamadı.",L"Kaydedilen ayarlar yeni oturumlarda geçerlidir.",L"Araç çubuğunu sabitle"},
+-    {"ru",L"Вид",L"Соединение",L"Настройки",L"Подогнать под окно",L"Полный экран (F11)",L"Обновить экран",L"Сведения о соединении",L"Закрыть HMI",L"Открыть настройки HMI",L"Локальное меню (F8)",L"Не удалось открыть настройки HMI.",L"Сохранённые настройки применяются к новым сеансам.",L"Закрепить панель инструментов"},
+-    {"nl",L"Beeld",L"Verbinding",L"Instellingen",L"Aanpassen aan venster",L"Volledig scherm (F11)",L"Scherm vernieuwen",L"Verbindingsinformatie",L"HMI sluiten",L"HMI-instellingen openen",L"Lokaal menu (F8)",L"HMI-instellingen kunnen niet worden geopend.",L"Opgeslagen instellingen gelden voor nieuwe sessies.",L"Werkbalk vastzetten"},
+-    {"hu",L"Nézet",L"Kapcsolat",L"Beállítások",L"Ablakhoz igazítás",L"Teljes képernyő (F11)",L"Képernyő frissítése",L"Kapcsolati információk",L"HMI bezárása",L"HMI-beállítások megnyitása",L"Helyi menü (F8)",L"A HMI-beállítások nem nyithatók meg.",L"A mentett beállítások az új munkamenetekre érvényesek.",L"Eszköztár rögzítése"},
++    {"de",L"Ansicht",L"Verbindung",L"Einstellungen",L"An Fenster anpassen",L"Vollbild (F11)",L"Anzeige aktualisieren",L"Verbindungsinformationen",L"HMI schließen",L"HMI-Einstellungen öffnen",L"Lokales Menü (F8)",L"HMI-Einstellungen können nicht geöffnet werden.",L"Einstellungen gespeichert.",L"Symbolleiste anheften"},
++    {"fr",L"Affichage",L"Connexion",L"Paramètres",L"Adapter à la fenêtre",L"Plein écran (F11)",L"Actualiser l’affichage",L"Informations de connexion",L"Fermer HMI",L"Ouvrir les paramètres HMI",L"Menu local (F8)",L"Impossible d’ouvrir les paramètres HMI.",L"Paramètres enregistrés.",L"Épingler la barre d’outils"},
++    {"es",L"Vista",L"Conexión",L"Ajustes",L"Ajustar a la ventana",L"Pantalla completa (F11)",L"Actualizar pantalla",L"Información de conexión",L"Cerrar HMI",L"Abrir ajustes HMI",L"Menú local (F8)",L"No se pueden abrir los ajustes HMI.",L"Ajustes guardados.",L"Fijar barra de herramientas"},
++    {"pt",L"Vista",L"Ligação",L"Definições",L"Ajustar à janela",L"Ecrã inteiro (F11)",L"Atualizar ecrã",L"Informações de ligação",L"Fechar HMI",L"Abrir definições HMI",L"Menu local (F8)",L"Não foi possível abrir as definições HMI.",L"Definições guardadas.",L"Fixar barra de ferramentas"},
++    {"pl",L"Widok",L"Połączenie",L"Ustawienia",L"Dopasuj do okna",L"Pełny ekran (F11)",L"Odśwież ekran",L"Informacje o połączeniu",L"Zamknij HMI",L"Otwórz ustawienia HMI",L"Menu lokalne (F8)",L"Nie można otworzyć ustawień HMI.",L"Ustawienia zapisane.",L"Przypnij pasek narzędzi"},
++    {"sl",L"Prikaz",L"Povezava",L"Nastavitve",L"Prilagodi oknu",L"Celozaslonsko (F11)",L"Osveži prikaz",L"Podatki o povezavi",L"Zapri HMI",L"Odpri nastavitve HMI",L"Lokalni meni (F8)",L"Nastavitev HMI ni mogoče odpreti.",L"Nastavitve shranjene.",L"Pripni orodno vrstico"},
++    {"it",L"Visualizza",L"Connessione",L"Impostazioni",L"Adatta alla finestra",L"Schermo intero (F11)",L"Aggiorna schermo",L"Informazioni connessione",L"Chiudi HMI",L"Apri impostazioni HMI",L"Menu locale (F8)",L"Impossibile aprire le impostazioni HMI.",L"Impostazioni salvate.",L"Fissa barra degli strumenti"},
++    {"cs",L"Zobrazení",L"Připojení",L"Nastavení",L"Přizpůsobit oknu",L"Celá obrazovka (F11)",L"Obnovit obrazovku",L"Informace o připojení",L"Zavřít HMI",L"Otevřít nastavení HMI",L"Místní nabídka (F8)",L"Nelze otevřít nastavení HMI.",L"Nastavení uložena.",L"Připnout panel nástrojů"},
++    {"tr",L"Görünüm",L"Bağlantı",L"Ayarlar",L"Pencereye sığdır",L"Tam ekran (F11)",L"Ekranı yenile",L"Bağlantı bilgileri",L"HMI kapat",L"HMI ayarlarını aç",L"Yerel menü (F8)",L"HMI ayarları açılamadı.",L"Ayarlar kaydedildi.",L"Araç çubuğunu sabitle"},
++    {"ru",L"Вид",L"Соединение",L"Настройки",L"Подогнать под окно",L"Полный экран (F11)",L"Обновить экран",L"Сведения о соединении",L"Закрыть HMI",L"Открыть настройки HMI",L"Локальное меню (F8)",L"Не удалось открыть настройки HMI.",L"Настройки сохранены.",L"Закрепить панель инструментов"},
++    {"nl",L"Beeld",L"Verbinding",L"Instellingen",L"Aanpassen aan venster",L"Volledig scherm (F11)",L"Scherm vernieuwen",L"Verbindingsinformatie",L"HMI sluiten",L"HMI-instellingen openen",L"Lokaal menu (F8)",L"HMI-instellingen kunnen niet worden geopend.",L"Instellingen opgeslagen.",L"Werkbalk vastzetten"},
++    {"hu",L"Nézet",L"Kapcsolat",L"Beállítások",L"Ablakhoz igazítás",L"Teljes képernyő (F11)",L"Képernyő frissítése",L"Kapcsolati információk",L"HMI bezárása",L"HMI-beállítások megnyitása",L"Helyi menü (F8)",L"A HMI-beállítások nem nyithatók meg.",L"Beállítások mentve.",L"Eszköztár rögzítése"},
+   };
+   for (const auto& t : labels) if (lang == t.lang) return t;
+   return labels[0];
+diff --git a/vncviewer/PlcRetryGate.h b/vncviewer/PlcRetryGate.h
+index 8d34f4d..603fe69 100644
+--- a/vncviewer/PlcRetryGate.h
++++ b/vncviewer/PlcRetryGate.h
+@@ -13,6 +13,10 @@ public:
+   RetryGate(bool enabled=true, int seconds=2, int max=0)
+     : enabled(enabled), interval(seconds==5 || seconds==10 ? seconds : 2),
+       maximum(max==5 || max==10 || max==20 ? max : 0) {}
++  void configure(bool automatic,int seconds,int max,Clock::time_point t) {
++    enabled=automatic; interval=seconds==5||seconds==10?seconds:2; maximum=max==5||max==10||max==20?max:0;
++    if(recovering&&!active) { frozen=std::chrono::seconds(interval); next=t+frozen; if(stopped()) paused=false; }
++  }
+   void begin() {
+     if (recovering && used < (std::numeric_limits<int>::max)()) ++used;
+     active=true; forced=false;
+diff --git a/vncviewer/PlcToolbarPolicy.h b/vncviewer/PlcToolbarPolicy.h
+index 55fbd5f..c0b300b 100644
+--- a/vncviewer/PlcToolbarPolicy.h
++++ b/vncviewer/PlcToolbarPolicy.h
+@@ -9,7 +9,7 @@ namespace plc {
+ struct ToolbarGeometry { int x,w,h; };
+ inline ToolbarGeometry toolbarGeometry(int width,int height,int dpi) {
+   // DPI math mirrors MulDiv's nearest integer rounding at positive sizes.
+-  const int w=(std::max)(0,(std::min)(width,(294*dpi+48)/96));
++  const int w=(std::max)(0,(std::min)(width,(336*dpi+48)/96));
+   const int h=(std::max)(0,(std::min)(height,(40*dpi+48)/96));
+   return {(std::max)(0,(width-w)/2),w,h};
+ }
+diff --git a/vncviewer/UserDialog.cxx b/vncviewer/UserDialog.cxx
+index 650e7ce..b21dd33 100644
+--- a/vncviewer/UserDialog.cxx
++++ b/vncviewer/UserDialog.cxx
+@@ -112,16 +112,29 @@ void UserDialog::resetPassword()
+ }
+ 
+ #ifdef _WIN32
++std::string UserDialog::attemptUser,UserDialog::attemptPassword;
++bool UserDialog::attemptSave=false,UserDialog::attemptReplace=false;
++int UserDialog::authRetryMode=0;
++void UserDialog::clearAttempt() {
++  attemptUser.clear(); plc::erasePassword(attemptPassword); attemptSave=false; attemptReplace=false; authRetryMode=0;
++}
++void UserDialog::chooseAuthRetry(int mode) { authRetryMode=mode; }
++void UserDialog::rememberAttempt(const std::string* user,const std::string& password) {
++  attemptUser=user?*user:""; plc::erasePassword(attemptPassword); attemptPassword=password;
++  attemptSave=candidateEntered&&candidateSave; attemptReplace=candidateEntered&&candidateReplace;
++}
+ void UserDialog::clearCandidate() {
+   candidateUser.clear(); plc::erasePassword(candidatePassword);
+-  candidateEntered=false; candidateSave=false;
++  candidateEntered=false; candidateSave=false; candidateReplace=false;
+ }
+ #endif
+ void UserDialog::authenticationSucceeded() {
+ #ifdef _WIN32
+-  if (!plcPersistentWindow || !candidateEntered) return;
++  if (!plcPersistentWindow) return;
++  clearAttempt();
++  if (!candidateEntered) return;
+   bool confirmed=true;
+-  if (candidateSave) confirmed=plc::saveAuthenticatedPassword(candidatePassword);
++  if (candidateSave) confirmed=plc::saveAuthenticatedPassword(candidatePassword,candidateReplace);
+   // Session-only cache is independent of persistence and survives transport reconnects.
+   plc::erasePassword(savedPassword); savedPassword.swap(candidatePassword);
+   savedUsername.swap(candidateUser); clearCandidate();
+@@ -141,6 +154,18 @@ void UserDialog::getUserPasswd(bool secure_, std::string* user,
+   // PLC mode never enters the upstream prompt, environment or obfuscated password path.
+   if (plcPersistentWindow) {
+     clearCandidate();
++    int mode=authRetryMode; authRetryMode=0;
++    if(mode==1 && !attemptPassword.empty() && (user? !attemptUser.empty():attemptUser.empty())) {
++      if(user) *user=attemptUser;
++      *password=attemptPassword; candidateEntered=true; candidateSave=attemptSave; candidateReplace=attemptReplace;
++      candidatePassword=*password; if(user) candidateUser=*user; return;
++    }
++    if(mode==2) {
++      const bool allowSave=!plcProtectedPasswordPath.getValueStr().empty()&&!plcCredentialTarget.getValueStr().empty();
++      candidateSave=plc::promptPassword(secure_,user,*password,allowSave,true);
++      candidateReplace=candidateSave;
++      candidateEntered=true; candidatePassword=*password; if(user) candidateUser=*user; return;
++    }
+     if (!savedPassword.empty() && (user ? !savedUsername.empty() : savedUsername.empty())) {
+       if(user) *user=savedUsername;
+       *password=savedPassword; return;
+diff --git a/vncviewer/UserDialog.h b/vncviewer/UserDialog.h
+index 5c9c07c..8a6d28d 100644
+--- a/vncviewer/UserDialog.h
++++ b/vncviewer/UserDialog.h
+@@ -37,13 +37,21 @@ public:
+ 
+   void resetPassword();
+   void authenticationSucceeded();
++#ifdef _WIN32
++  static void chooseAuthRetry(int mode);
++  static void clearAttempt();
++  void rememberAttempt(const std::string* user,const std::string& password);
++#endif
+ 
+ private:
+   static std::string savedUsername;
+   static std::string savedPassword;
+ #ifdef _WIN32
+   std::string candidateUser, candidatePassword;
+-  bool candidateEntered = false, candidateSave = false;
++  bool candidateEntered = false, candidateSave = false, candidateReplace = false;
++  static std::string attemptUser,attemptPassword;
++  static bool attemptSave,attemptReplace;
++  static int authRetryMode;
+   void clearCandidate();
+ #endif
+ };
+diff --git a/vncviewer/Viewport.cxx b/vncviewer/Viewport.cxx
+index 6b22578..d50e4d9 100644
+--- a/vncviewer/Viewport.cxx
++++ b/vncviewer/Viewport.cxx
+@@ -293,7 +293,7 @@ void Viewport::showCursor()
+ 
+ void Viewport::handleClipboardRequest()
+ {
+-  if (!cc->readyForInput())
++  if (!cc->readyForInput() || !sendClipboard)
+     return;
+   if (viewOnly)
+     return;
+@@ -329,7 +329,7 @@ void Viewport::handleClipboardAnnounce(bool available)
+ 
+ void Viewport::handleClipboardData(const char* data)
+ {
+-  if (!cc->readyForInput())
++  if (!cc->readyForInput() || viewOnly || !acceptClipboard)
+     return;
+   size_t len;
+ 
+@@ -478,6 +478,7 @@ int Viewport::handle(int event)
+ 
+   switch (event) {
+   case FL_PASTE:
++    if (viewOnly || !sendClipboard) return 1;
+     if (!core::isValidUTF8(Fl::event_text(), Fl::event_length())) {
+       vlog.error("Invalid UTF-8 sequence in system clipboard");
+       // Reset the state as if we don't have any clipboard data at all
+@@ -549,6 +550,7 @@ int Viewport::handle(int event)
+       buttonMask |= 1 << 8;
+ #endif
+ 
++    if (viewOnly) return 1;
+     if (waitForNeutralPointer) {
+       if (buttonMask == 0)
+         waitForNeutralPointer = false;
+@@ -696,7 +698,7 @@ void Viewport::handleClipboardChange(int source, void *data)
+ 
+ void Viewport::flushPendingClipboard()
+ {
+-  if (pendingClientClipboard) {
++  if (pendingClientClipboard && !viewOnly && sendClipboard) {
+     vlog.debug("Focus regained after local clipboard change, notifying server");
+     try {
+       cc->announceClipboard(true);
+@@ -713,6 +715,7 @@ void Viewport::flushPendingClipboard()
+ void Viewport::handlePointerEvent(const core::Point& pos,
+                                   uint16_t buttonMask)
+ {
++  if (viewOnly) return;
+ #ifdef WIN32
+   if (plcPersistentWindow && plcFitWindow) {
+     if (w()<=0 || h()<=0) return;
+@@ -730,7 +733,7 @@ void Viewport::handlePointerTimeout(void *data)
+   Viewport *self = (Viewport *)data;
+ 
+   assert(self);
+-  if (!self->cc->readyForInput())
++  if (!self->cc->readyForInput() || viewOnly)
+     return;
+ 
+   try {
+@@ -743,6 +746,20 @@ void Viewport::handlePointerTimeout(void *data)
+ }
+ 
+ 
++void Viewport::prepareViewOnly()
++{
++  Fl::remove_timeout(handlePointerTimeout,this);
++  resetEmulation();
++  try {
++    if (cc->readyForInput() && lastButtonMask != 0)
++      cc->writer()->writePointerEvent(lastPointerPos,0);
++  } catch (const std::exception& e) { abort_connection_with_unexpected_error(e); }
++  lastButtonMask=0;
++  waitForNeutralPointer=true;
++  pendingClientClipboard=false;
++  resetKeyboard();
++}
++
+ void Viewport::resetKeyboard()
+ {
+   try {
+diff --git a/vncviewer/Viewport.h b/vncviewer/Viewport.h
+index 88e2b07..3b6a2ea 100644
+--- a/vncviewer/Viewport.h
++++ b/vncviewer/Viewport.h
+@@ -45,6 +45,8 @@ public:
+   Viewport(int w, int h, CConn* cc_);
+   ~Viewport();
+   void removeSessionMenu();
++  void prepareViewOnly();
++  void applyLiveOptions() { handleOptions(this); }
+ 
+   // Most efficient format (from Viewport's point of view)
+   const rfb::PixelFormat &getPreferredPF();
+diff --git a/vncviewer/parameters.cxx b/vncviewer/parameters.cxx
+index 93a1dac..fd06ff3 100644
+--- a/vncviewer/parameters.cxx
++++ b/vncviewer/parameters.cxx
+@@ -110,6 +110,7 @@ core::StringParameter
+ 
+ core::StringParameter
+   plcProfileId("PLCProfileId", "Stable saved PLC identifier for single-session activation", "");
++core::StringParameter plcLiveSettingsPath("PLCLiveSettingsPath", "Local live settings snapshot", "");
+ 
+ core::StringParameter
+   plcDiagnosticsPath("PLCDiagnosticsPath", "Local bounded PLC event log", "");
+diff --git a/vncviewer/parameters.h b/vncviewer/parameters.h
+index a535a66..1b83fa9 100644
+--- a/vncviewer/parameters.h
++++ b/vncviewer/parameters.h
+@@ -83,7 +83,7 @@ extern core::BoolParameter plcPersistentWindow;
+ extern core::StringParameter plcPreviewPath;
+ extern core::StringParameter plcProtectedPasswordPath, plcCredentialTarget;
+ extern core::StringParameter plcProfileName;
+-extern core::StringParameter plcProfileId;
++extern core::StringParameter plcProfileId, plcLiveSettingsPath;
+ extern core::StringParameter plcDiagnosticsPath;
+ extern core::StringParameter plcLanguage, plcWindowTheme;
+ extern core::BoolParameter plcAutoReconnect, plcStartupFullscreen, plcFitWindow;
+diff --git a/vncviewer/vncviewer.cxx b/vncviewer/vncviewer.cxx
+index e3aa01d..31c4a34 100644
+--- a/vncviewer/vncviewer.cxx
++++ b/vncviewer/vncviewer.cxx
+@@ -88,6 +88,8 @@
+ #include "resource.h"
+ #include "win32.h"
+ #include "PlcNativeDialog.h"
++#include "PlcLiveSettings.h"
++#include "PlcAuthText.h"
+ #endif
+ 
+ static core::LogWriter vlog("main");
+@@ -104,6 +106,7 @@ static bool plcLoop = false;
+ static bool transportLost = false;
+ static plc::LossReason lastLoss = plc::LossReason::None;
+ static bool userClosed = false;
++static bool authFailed = false;
+ static plc::RetryGate retryGate;
+ 
+ static const char *about_text()
+@@ -221,6 +224,10 @@ void plc_retry_succeeded()
+   if (plcLoop) retryGate.succeeded();
+ }
+ 
++void plc_auth_failed() {
++  authFailed=true;
++  abort_connection("%s",plcText("Neuspješna prijava.","Authentication failed."));
++}
+ bool should_disconnect()
+ {
+   return exitMainloop;
+@@ -287,11 +294,12 @@ public:
+     if (paused) (state == State::Paused ? SetEvent : ResetEvent)(paused);
+     if (stopped) (state == State::Stopped ? SetEvent : ResetEvent)(stopped);
+   }
+-  void setConnection(CConn* c) { connection = c; }
++  void setConnection(CConn* c) { connection = c; optionsOnReady=false; }
+   void watch(DesktopWindow* w) {
+     window = w;
+     if (activate) {
+       window->restorePlcPlacement();
++      refreshLive();
+       Fl::add_timeout(0.1, poll, this);
+     }
+   }
+@@ -301,11 +309,34 @@ public:
+     window = nullptr;
+   }
+ private:
++  void refreshLive() {
++    auto path=plc::dialogWide(plcLiveSettingsPath.getValueStr().c_str());
++    if(path.empty()) return;
++    HANDLE f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
++    if(f==INVALID_HANDLE_VALUE) return;
++    char bytes[4097]; DWORD size=0;
++    bool ok=ReadFile(f,bytes,sizeof(bytes),&size,nullptr)!=0; CloseHandle(f);
++    if(!ok||size==0||size>4096) return;
++    plc::LiveOptions next; if(!plc::parseLiveOptions(std::string(bytes,size),next)||next==applied) return;
++    if(next.at("ViewOnly")=="1"&&!viewOnly) window->prepareViewOnly();
++    bool retryChanged=false;
++    for(const auto& item:next) {
++      auto old=applied.find(item.first);
++      if(old!=applied.end()&&old->second==item.second) continue;
++      core::Configuration::setParam(item.first.c_str(),item.second.c_str());
++      if(item.first=="PLCAutoReconnect"||item.first=="PLCRetrySeconds"||item.first=="PLCRetryLimit") retryChanged=true;
++    }
++    applied.swap(next);
++    if(retryChanged) retryGate.configure(plcAutoReconnect,plcRetrySeconds,plcRetryLimit,plc::RetryGate::Clock::now());
++    window->applyLiveOptions();
++  }
++  plc::LiveOptions applied;
+   static void poll(void* data) {
+     auto* self = static_cast<PlcInstance*>(data);
+     if (!self->window) return;
+     if (self->connection && self->connection->readyForInput()) {
+       self->setState(State::Connected);
++      if(!self->optionsOnReady) { self->optionsOnReady=true; try { self->window->applyLiveOptions(); } catch(const std::exception& e) { abort_connection_with_unexpected_error(e); } }
+       if (WaitForSingleObject(self->preview, 0) == WAIT_OBJECT_0) {
+         try { self->connection->requestPreview(); }
+         catch (const std::exception& e) { abort_connection_with_unexpected_error(e); }
+@@ -322,6 +353,7 @@ private:
+       }
+     }
+     if (++self->placementTicks >= 10) {
++      try { self->refreshLive(); } catch (const std::exception& e) { vlog.error("Live settings: %s",e.what()); }
+       self->placementTicks = 0;
+       self->window->savePlcPlacement();
+     }
+@@ -329,7 +361,7 @@ private:
+   }
+   HANDLE lock = nullptr, activate = nullptr, connected = nullptr,
+          retrying = nullptr, failed = nullptr, preview = nullptr, alive = nullptr, paused = nullptr, stopped = nullptr;
+-  bool owned = false;
++  bool owned = false, optionsOnReady=false;
+   int placementTicks = 0;
+   DesktopWindow* window = nullptr;
+   CConn* connection = nullptr;
+@@ -365,6 +397,7 @@ static void plc_mainloop(const char* vncserver)
+   while (!userClosed && !fatalError) {
+     exitMainloop = false;
+     transportLost = false;
++    authFailed = false;
+     lastLoss = plc::LossReason::None;
+     window->setConnectionStage(1);
+     plc::appendEvent(plcDiagnosticsPath.getValueStr(), plc::Event::Attempt);
+@@ -392,6 +425,21 @@ static void plc_mainloop(const char* vncserver)
+     delete cc;
+     if (userClosed || fatalError)
+       break;
++#ifdef WIN32
++    if(authFailed) {
++      const auto lang=plcLanguage.getValueStr();
++      using A=plc::AuthText;
++      window->setConnectionStatus(plc::authText(lang,A::Failed));
++      fl_message_title(plc::authText(lang,A::FailedTitle));
++      const int choice=fl_choice("%s",plc::authText(lang,A::Cancel),plc::authText(lang,A::Retry),plc::authText(lang,A::Edit),plc::authText(lang,A::Failed));
++      if(!userClosed&&!fatalError&&(choice==1||choice==2)) {
++        UserDialog::chooseAuthRetry(choice);
++        free(exitError); exitError=nullptr; retryGate=plc::RetryGate(plcAutoReconnect,plcRetrySeconds,plcRetryLimit);
++        continue;
++      }
++      UserDialog::clearAttempt(); userClosed=true; break;
++    }
++#endif
+     if (!transportLost) {
+       plc::appendEvent(plcDiagnosticsPath.getValueStr(), plc::Event::SessionFailed);
+       // Authentication/protocol errors must not be retried blindly.
+@@ -429,6 +477,7 @@ static void plc_mainloop(const char* vncserver)
+     }
+   }
+ #ifdef WIN32
++  UserDialog::clearAttempt();
+   instance.stop();
+ #endif
+   delete window;
+diff --git a/vncviewer/vncviewer.h b/vncviewer/vncviewer.h
+index c8344c5..12fd57a 100644
+--- a/vncviewer/vncviewer.h
++++ b/vncviewer/vncviewer.h
+@@ -34,6 +34,7 @@ void abort_connection_with_unexpected_error(const std::exception &);
+ void disconnect();
+ void connection_lost(const char* reason, plc::LossReason kind = plc::LossReason::Transport);
+ bool should_disconnect();
++void plc_auth_failed();
+ bool toggle_plc_retry();
+ void plc_retry_now();
+ void plc_retry_succeeded();

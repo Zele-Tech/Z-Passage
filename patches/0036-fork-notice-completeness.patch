@@ -1,0 +1,10 @@
+--- a/FORK_CHANGES.md
++++ b/FORK_CHANGES.md
+@@ -76,6 +76,7 @@
+ - `vncviewer/PlcAuthDialog.h`
+ - `vncviewer/PlcAuthText.h`
+ - `vncviewer/PlcAuthWin.h`
++- `vncviewer/PlcWindowAppearance.h`
+ - `vncviewer/PlcCodecPolicy.h`
+ - `vncviewer/PlcConnectionText.h`
+ - `vncviewer/PlcDiagnostics.cxx`
