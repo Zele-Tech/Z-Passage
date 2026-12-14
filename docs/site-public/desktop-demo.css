@@ -1,0 +1,111 @@
+.visual.desktop-stage {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  grid-template-rows: clamp(145px, 15vw, 194px) auto auto;
+  column-gap: 12px;
+  min-height: 0;
+  padding: 24px 14px 0;
+  background:
+    radial-gradient(ellipse at 15% 112%, #2965c7 0%, transparent 61%),
+    radial-gradient(ellipse at 88% -22%, #7b99f4 0%, transparent 60%),
+    linear-gradient(140deg, #081633 7%, #18457f 66%, #0d244d 100%);
+}
+
+.desktop-stage::before {
+  position: absolute;
+  inset: -48% -50% 28% 1%;
+  border-radius: 50%;
+  background: linear-gradient(156deg, transparent 50%, #9fc9ff4d 71%, #5aa8ff66 74%, #173778 83%, transparent 88%);
+  content: '';
+  pointer-events: none;
+  transform: rotate(-22deg);
+}
+
+.desktop-stage .desktop-shortcut {
+  position: relative;
+  grid-area: 1 / 1;
+  align-self: start;
+  left: auto;
+  bottom: auto;
+  width: 100%;
+  padding: 6px 2px;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  color: white;
+  box-shadow: none;
+  text-shadow: 0 1px 3px #061020;
+  text-align: center;
+  line-height: 1.15;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.desktop-stage .desktop-shortcut:hover,
+.desktop-stage .desktop-shortcut:focus-visible {
+  border-color: #b7d6fc85;
+  background: #b7d6fc29;
+}
+.desktop-stage .desktop-shortcut img { width: 33px; height: 33px; }
+.shortcut-icon { position: relative; display: inline-flex; }
+.shortcut-icon::after {
+  position: absolute;
+  bottom: -1px;
+  left: -2px;
+  padding: 1px 2px;
+  border-radius: 2px;
+  background: #f0f5fd;
+  color: #18345c;
+  content: '↗';
+  text-shadow: none;
+  font-size: 9px;
+}
+
+.desktop-stage .real-device-window {
+  grid-area: 1 / 2 / 3 / 3;
+  align-self: start;
+  width: min(70%, 285px);
+  border-color: #7591bd88;
+  border-radius: 8px;
+  box-shadow: 0 12px 28px #06132bb0;
+}
+
+.desktop-stage .hmi-window {
+  position: relative;
+  grid-area: 2 / 2;
+  justify-self: end;
+  align-self: start;
+  right: auto;
+  top: auto;
+  width: min(100%, 452px);
+  min-width: 0;
+  border-color: #547295;
+  border-radius: 8px;
+  background: #0d1a2c;
+  box-shadow: 0 14px 36px #07132bba;
+}
+
+
+.desktop-stage figure.hmi-window { margin: 0; }
+#hmi-capture-link { display: block; }
+#hmi-capture { display: block; width: 100%; height: auto; }
+.hmi-recording { flex-wrap: wrap; }
+.hmi-recording-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.hmi-recording-controls .button { cursor: pointer; }
+.hmi-recording-controls [aria-pressed="true"] { background: var(--accent2); border-color: var(--accent); color: var(--fg); }
+.hmi-recording .hmi-capture-caption { flex: 1 0 100%; margin: 0; }
+
+.desktop-taskbar { z-index: 3; grid-area: 3 / 1 / 4 / 3; display: flex; align-items: center; justify-content: center; gap: 12px; margin: 14px -14px 0; height: 29px; background: #122849ed; border-top: 1px solid #7d9ec56b; }
+.desktop-taskbar img { width: 14px; height: 14px; }
+.desktop-start { display: grid; grid-template-columns: repeat(2, 5px); gap: 2px; }
+.desktop-start i { width: 5px; height: 5px; background: #90d9ff; }
+
+@media (min-width: 761px) { .hero { grid-template-columns: minmax(0, .91fr) minmax(0, 1.09fr); } }
+@media (max-width: 450px) {
+  .visual.desktop-stage { grid-template-columns: 42px minmax(0, 1fr); grid-template-rows: 123px auto auto; column-gap: 6px; padding: 17px 9px 0; }
+  .desktop-stage .desktop-shortcut { font-size: 9px; }
+  .desktop-stage .desktop-shortcut img { width: 27px; height: 27px; }
+  .desktop-stage .real-device-window { width: 82%; }
+  .desktop-taskbar { margin-right: -9px; margin-left: -9px; }
+}

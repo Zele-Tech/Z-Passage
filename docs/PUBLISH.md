@@ -1,9 +1,17 @@
 # Publishing a release
 
+## Standard owner workflow
+
+Run `BUILD.cmd` option 3 and test both installers. After completing the distribution review, run `PUBLISH.cmd` with no arguments. It reads the saved endpoint and protected AWS profile `z-passage`, confirms the current signed stable release, validates the matching build export, reads the current version notes from CHANGELOG.md, and prompts once for `PUBLISH <version>` and the existing signing-key passphrase. It stages an exact public source checkout, pushes main and the tag without force, uploads and verifies GitHub and R2 assets, then commits the signed stable bundle using an ETag guard. Never run two publishers concurrently. If publication stops, inspect the output before retrying. `PUBLISH.cmd --check-access` tests GitHub, R2 and the current signed stable bundle without changes or a build. The current release cannot be replaced by the same version.
+
+One-time website deployment: upload the contents of `docs/site-public` as the static assets root of the existing website Worker. Do not deploy to either update or password-key Worker. The site verifies the stable RSA-PSS signature using the existing public key and updates its links, hashes and version automatically. The fallback is the verified V1.00.15 release with a status notice if live metadata fails. Submit the included sitemap once. No website deployment is needed for ordinary future releases.
+
+## Advanced manual workflow
+
 Run `PUBLISH.cmd` from the source root after building both architectures and completing [release checks](RELEASE_CHECKLIST.md). The script prepares and verifies a signed update manifest, installers and corresponding source ZIP locally by default.
 
 ```powershell
-PUBLISH.cmd --arm64 <ARM64.exe> --x64 <x64.exe> --notes-file <release-notes.txt> --private-key <private-signing-key.pem> --output <new-staging-directory>
+python tools/Publish-Release.py --arm64 <ARM64.exe> --x64 <x64.exe> --notes-file <release-notes.txt> --private-key <private-signing-key.pem> --output <new-staging-directory>
 ```
 
 For remote publication, first complete the release checklist and make the reviewed repository public explicitly. Supply `--upload --release-checks-complete --dependency-source <reviewed-dependency-source.zip> --r2-endpoint https://<account-id>.r2.cloudflarestorage.com --aws-profile z-passage`. The dependency archive must be outside the checkout and named `Z-Passage-VMAJOR.MINOR.PATCH-Dependency-Source.zip`. Its actual completeness and redistribution rights require separate review; ZIP integrity does not establish license compliance. Preserve the original installer SHA256 sidecars and build-generated notice folders. If source documentation or scripts change, regenerate the installer notices and packages before publication. Never approve a development-only build before review.

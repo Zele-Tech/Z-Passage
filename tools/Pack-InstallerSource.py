@@ -43,6 +43,8 @@ PUBLIC_DOCS.update({
     'docs/site-hr-en/style.css',
     'docs/site-hr-en/theme.js',
 })
+PUBLIC_DOCS.update(rel.replace('docs/site-hr-en/', 'docs/site-public/') for rel in list(PUBLIC_DOCS) if rel.startswith('docs/site-hr-en/'))
+PUBLIC_DOCS.update({'docs/site-public/release.js','docs/site-public/robots.txt','docs/site-public/sitemap.xml'})
 PRIVATE_DOCS = {'docs/GOOGLE_DEPLOYMENT_STATUS.md', 'docs/DOBROVOLJNA_PODRSKA_PLAN.md', 'docs/AKTIVNI_ZADACI.md', 'docs/DEVELOPMENT_CHECKPOINT.md'}
 PRIVATE_NAMES = {'google-oauth.local.json','google-oauth.production.json','client_secret.json','tokens.json','profiles.json','profiles.json.bak','google-sync-state.local.json','preview-pending.local.json','sync-operation.lock','account-display.bin','sync-diagnostics.log'}
 def is_private(path):

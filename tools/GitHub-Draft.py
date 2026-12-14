@@ -27,6 +27,8 @@ def run(*args, capture=False):
 def git(repo,*args):
     return run('git','-C',repo,*args,capture=True).stdout
 def gh(*args):
+    if args[:2]==('repo','view'):
+        return run('gh','repo','view',REPO,*args[2:],capture=True).stdout
     return run('gh',*args,'--repo',REPO,capture=True).stdout
 def tree(repo,ref):
     out={}

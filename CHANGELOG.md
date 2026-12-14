@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.16 (V1.00.16)
+
+- Simplified owner-operated publishing using the locally protected R2 profile, verified build export and existing update key.
+- Public website reads the verified signed stable release dynamically.
+- No intended application behavior changes.
+
 ## 1.0.15 (V1.00.15)
 
 - Original Manager code has an additional MIT licensing option; existing GPL rights, TigerVNC and vendor licenses remain unchanged. Both license texts accompany the source and installers.

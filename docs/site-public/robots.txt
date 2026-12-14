@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+Disallow: /updates/
+Sitemap: https://z-passage.zele-tech.com/sitemap.xml

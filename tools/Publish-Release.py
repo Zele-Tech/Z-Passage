@@ -208,7 +208,7 @@ def verify_public_asset(asset):
         def redirect_request(self, req, fp, code, message, headers, newurl):
             return None
 
-    request = urllib.request.Request(ORIGIN + asset['filename'], headers={'Accept-Encoding': 'identity'})
+    request = urllib.request.Request(ORIGIN + asset['filename'], headers={'Accept-Encoding': 'identity', 'User-Agent': 'Z-Passage-release-verifier/1'})
     count, digest = 0, hashlib.sha256()
     with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as content:
         while chunk := content.read(1024 * 1024):
@@ -256,7 +256,7 @@ def publish(args, directory, target, source, manifest):
             if 'release not found' not in check.stderr.lower():
                 raise RuntimeError(check.stderr.strip())
             run('gh', 'release', 'create', tag, *files, '--repo', args.repo, '--draft',
-                '--verify-tag', '--notes-file', args.notes_file)
+                '--verify-tag', '--title', f'Z-Passage V{version[0]}.{version[1]:02d}' + (f'.{version[2]}' if version[2] else ''), '--notes-file', args.notes_file)
             is_draft = True
         else:
             release = json.loads(check.stdout)
