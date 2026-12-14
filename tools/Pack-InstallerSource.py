@@ -7,7 +7,7 @@ from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 TOP = ('branding', 'docs', 'installer', 'manager', 'patches', 'tests', 'tools', 'upstream', 'engine-source')
-FILES = ('BUILD.cmd', 'PUBLISH.cmd', 'AZURIRAJ-GITHUB.cmd', 'PRIPREMI-CLOUDFLARE.cmd', 'global.json', 'LICENSE', 'LICENSE-MIT.txt', 'COPYRIGHT.md', 'README.md', 'CHANGELOG.md', 'SECURITY.md', 'CONTRIBUTING.md', '.gitignore', '.gitattributes')
+FILES = ('BUILD.cmd', 'PUBLISH.cmd', 'ROLLBACK.cmd', 'AZURIRAJ-GITHUB.cmd', 'PRIPREMI-CLOUDFLARE.cmd', 'global.json', 'LICENSE', 'LICENSE-MIT.txt', 'COPYRIGHT.md', 'README.md', 'CHANGELOG.md', 'SECURITY.md', 'CONTRIBUTING.md', '.gitignore', '.gitattributes')
 SKIP = {'bin', 'obj', '__pycache__', '.git', '.vs', 'build', 'work', 'installer_output', 'credentials', 'secrets', 'oauth-tokens', 'previews', 'previews-v2', 'previews-cloud-v2', 'diagnostics', 'private-handoff', 'legacy', 'release-staging', '.venv', 'node_modules'}
 PUBLIC_DOCS = {'docs/BUILD.md', 'docs/PUBLISH.md', 'docs/GOOGLE_SYNC_SETUP.md', 'docs/RELEASE_CHECKLIST.md', 'docs/site/index.html', 'docs/site/icon.png', 'docs/site/style.css', 'docs/site/robots.txt', 'docs/site/sitemap.xml', 'docs/site/download/index.html', 'docs/site/licenses/index.html', 'docs/site/privacy/index.html', 'docs/site/terms/index.html', 'docs/site-integration/README.md', 'docs/site-integration/updates.mjs'}
 PUBLIC_DOCS.update({

@@ -23,5 +23,8 @@ class Phase06(unittest.TestCase):
         self.assertIn("if Problem <> '' then RaiseException(Problem)",b)
     def test_failed_check_invalidates_offer(self):
         b=U.split('catch (Exception ex)',1)[1].split('finally',1)[0]
-        self.assertIn('availableUpdate = null; UpdateButton.Visibility = Visibility.Collapsed;',b)
+        self.assertIn('SetUpdateOffer(null)',b)
+        setter=U.split('private void SetUpdateOffer',1)[1].split('private async Task<string>',1)[0]
+        self.assertIn('availableUpdate = asset;',setter)
+        self.assertIn('asset is null ? Visibility.Collapsed',setter)
         self.assertNotIn('Process.Start',U)

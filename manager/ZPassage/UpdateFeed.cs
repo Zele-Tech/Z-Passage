@@ -61,4 +61,24 @@ internal static class UpdateFeed
         try { File.Delete(path); }
         catch (DirectoryNotFoundException) { /* The default is already enabled on a fresh profile. */ }
     }
+    internal static bool AutoDownloadEnabled(ProfileStore store) => !File.Exists(Path.Combine(store.Root, "update-download-disabled"));
+    internal static bool AutoInstallEnabled(ProfileStore store) => File.Exists(Path.Combine(store.Root, "update-auto-install-enabled"));
+    internal static void SaveDownloadOptions(ProfileStore store, bool download, bool install)
+    {
+        SetMarker(store, "update-download-disabled", !download);
+        SetMarker(store, "update-auto-install-enabled", download && install);
+    }
+    private static void SetMarker(ProfileStore store, string name, bool enabled)
+    {
+        var path = Path.Combine(store.Root, name);
+        if (enabled) ProfileStore.AtomicWrite(path, new byte[] { 1 });
+        else File.Delete(path);
+    }
+    private static string CancelMarker(UpdateAsset asset) => "update-cancelled-" + asset.Version.ToString(3) + "-" + asset.Sha256.ToLowerInvariant();
+    internal static bool DownloadCancelled(ProfileStore store, UpdateAsset asset) => File.Exists(Path.Combine(store.Root, CancelMarker(asset)));
+    internal static void SaveDownloadCancelled(ProfileStore store, UpdateAsset asset, bool cancelled) => SetMarker(store, CancelMarker(asset), cancelled);
+    internal static bool AutoInstallAttempted(ProfileStore store, UpdateAsset asset)
+        => File.Exists(Path.Combine(store.Root, "update-launch-" + asset.Version.ToString(3) + "-" + asset.Sha256.ToLowerInvariant()));
+    internal static void MarkAutoInstallAttempt(ProfileStore store, UpdateAsset asset)
+        => ProfileStore.AtomicWrite(Path.Combine(store.Root, "update-launch-" + asset.Version.ToString(3) + "-" + asset.Sha256.ToLowerInvariant()), new byte[] { 1 });
 }

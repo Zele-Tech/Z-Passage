@@ -1,158 +1,270 @@
 // SPDX-License-Identifier: MIT OR GPL-2.0-or-later
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 namespace ZPassage;
 public sealed partial class MainWindow
 {
     private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromHours(24) };
+    private readonly DispatcherTimer updateIdleTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly CancellationTokenSource updateLifetime = new();
-    private UpdateAsset? availableUpdate;
-    private bool checkingUpdate, updateDialogOpen;
+    private UpdateAsset? availableUpdate, cancelledUpdate;
+    private CancellationTokenSource? updateTransferCancellation;
+    private string? verifiedUpdatePath;
+    private bool checkingUpdate, downloadingUpdate, installingUpdate, updateDialogOpen, updateDownloadFailed;
+    private long downloadedUpdateBytes;
+    private string updateStatus = "";
+    private ContentDialog? activeUpdateDialog;
+    private bool updateInstallerStarted;
     private static string DisplayUpdateVersion(Version version) => $"V{version.Major}.{version.Minor:D2}" + (version.Build > 0 ? $".{version.Build}" : "");
     private static readonly Version InstalledUpdateVersion =
         Version.Parse(typeof(MainWindow).Assembly.GetName().Version!.ToString(3));
     private void StartUpdateChecks()
     {
         updateTimer.Tick += (_, _) => { if (UpdateFeed.AutoEnabled(store)) _ = CheckUpdatesAsync(); };
-        updateTimer.Start();
+        updateIdleTimer.Tick += async (_, _) =>
+        {
+            try { await TryAutomaticInstallAsync(); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine("Auto update: " + ex.GetType().Name); }
+        };
+        updateTimer.Start(); updateIdleTimer.Start();
         if (UpdateFeed.AutoEnabled(store)) _ = CheckUpdatesAsync();
     }
-    private void StopUpdateChecks() { updateTimer.Stop(); updateLifetime.Cancel(); }
+    private void StopUpdateChecks() { updateTimer.Stop(); updateIdleTimer.Stop(); updateLifetime.Cancel(); }
+    private void SetUpdateOffer(UpdateAsset? asset)
+    {
+        if (availableUpdate != asset)
+        {
+            verifiedUpdatePath = null; downloadedUpdateBytes = 0; updateDownloadFailed = false; updateStatus = "";
+        }
+        availableUpdate = asset;
+        UpdateButton.Visibility = asset is null ? Visibility.Collapsed : Visibility.Visible;
+        RefreshUpdateButton();
+    }
+    private void RefreshUpdateButton()
+    {
+        bool downloaded = availableUpdate is not null && verifiedUpdatePath is not null;
+        if (downloaded && !accessibility.HighContrast)
+        {
+            UpdateButton.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 210, 64));
+            UpdateButton.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 25, 25, 25));
+        }
+        else
+        {
+            UpdateButton.ClearValue(Control.BackgroundProperty);
+            UpdateButton.ClearValue(Control.ForegroundProperty);
+        }
+        var label = downloaded ? T("Spremno za instalaciju.", "Ready to install.") : T("Ažuriranja", "Updates");
+        ToolTipService.SetToolTip(UpdateButton, label);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(UpdateButton, label);
+    }
+    private bool DownloadCancelled(UpdateAsset asset) => cancelledUpdate == asset || UpdateFeed.DownloadCancelled(store, asset);
     private async Task<string> CheckUpdatesAsync()
     {
-        if (checkingUpdate) return T("Provjera je u tijeku.", "Checking for updates.");
-        if (!UpdateFeed.Configured) { availableUpdate = null; UpdateButton.Visibility = Visibility.Collapsed; return T("Izvor ažuriranja još nije aktiviran.", "Update service is not configured."); }
+        if (checkingUpdate || installingUpdate || downloadingUpdate) return T("Provjera je u tijeku.", "Checking for updates.");
+        if (!UpdateFeed.Configured) { SetUpdateOffer(null); return T("Izvor ažuriranja još nije aktiviran.", "Update service is not configured."); }
         checkingUpdate = true;
         try
         {
             var asset = await UpdateFeed.CheckAsync(InstalledUpdateVersion, updateLifetime.Token);
             if (!ready) return "";
-            availableUpdate = asset;
-            UpdateButton.Visibility = asset is null ? Visibility.Collapsed : Visibility.Visible;
+            SetUpdateOffer(asset);
+            if (asset is not null)
+            {
+                // Recover verified files after restart, even with automatic downloading disabled.
+                verifiedUpdatePath = await UpdateDownload.FindVerifiedAsync(asset, UpdateDownload.DownloadsFolder(), updateLifetime.Token);
+                if (!ready) return "";
+                downloadedUpdateBytes = verifiedUpdatePath is null ? 0 : asset.Size;
+                updateDownloadFailed = false;
+            }
+            updateStatus = "";
             return asset is null ? T("Nema novih ažuriranja.", "No updates available.") : T("Dostupno je ažuriranje.", "Update available.");
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine("Update check: " + ex.GetType().Name);
-            if (ready) { availableUpdate = null; UpdateButton.Visibility = Visibility.Collapsed; }
+            if (ready) SetUpdateOffer(null);
             return T("Provjera ažuriranja nije uspjela.", "Update check failed.");
         }
-        finally { checkingUpdate = false; }
+        finally
+        {
+            checkingUpdate = false;
+            if (ready) RefreshUpdateButton();
+            if (ready && UpdateFeed.AutoEnabled(store) && UpdateFeed.AutoDownloadEnabled(store) && availableUpdate is { } offered && verifiedUpdatePath is null && !updateDownloadFailed && !DownloadCancelled(offered))
+                _ = DownloadUpdateAsync();
+        }
     }
-    private (StackPanel Panel, CheckBox Auto) CreateUpdateSettings()
+    private (StackPanel Panel, CheckBox Auto, CheckBox AutoDownload, CheckBox AutoInstall) CreateUpdateSettings()
     {
         var panel = new StackPanel { Spacing = 8 };
         var auto = new CheckBox { Content = T("Automatski provjeri ažuriranja", "Automatically check for updates"), IsChecked = UpdateFeed.AutoEnabled(store) };
+        var autoDownload = new CheckBox { Content = T("Automatski preuzmi ažuriranja", "Automatically download updates"), IsChecked = UpdateFeed.AutoDownloadEnabled(store) };
+        var autoInstall = new CheckBox { Content = T("Automatski otvori instalaciju kada nema aktivnih HMI prozora", "Automatically open Setup when no HMI windows are active"), IsChecked = UpdateFeed.AutoInstallEnabled(store) };
+        void RefreshOptions() { autoDownload.IsEnabled = auto.IsChecked == true; autoInstall.IsEnabled = auto.IsChecked == true && autoDownload.IsChecked == true; }
+        auto.Checked += (_, _) => RefreshOptions(); auto.Unchecked += (_, _) => RefreshOptions();
+        autoDownload.Checked += (_, _) => RefreshOptions(); autoDownload.Unchecked += (_, _) => RefreshOptions(); RefreshOptions();
         var check = new Button { Content = T("Provjeri sada", "Check now") };
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
         panel.Children.Add(new TextBlock { Text = "Z-Passage " + DisplayUpdateVersion(InstalledUpdateVersion) });
-        panel.Children.Add(auto); panel.Children.Add(check); panel.Children.Add(status);
+        panel.Children.Add(auto); panel.Children.Add(autoDownload); panel.Children.Add(autoInstall); panel.Children.Add(check); panel.Children.Add(status);
         check.Click += async (_, _) => { check.IsEnabled = false; try { status.Text = await CheckUpdatesAsync(); } finally { check.IsEnabled = true; } };
-        return (panel, auto);
+        return (panel, auto, autoDownload, autoInstall);
+    }
+    private async Task DownloadUpdateAsync()
+    {
+        if (availableUpdate is not { } asset || downloadingUpdate || installingUpdate || checkingUpdate || !ready) return;
+        if (checkingUpdate || availableUpdate != asset) return;
+        // A manual retry (or the initial permitted automatic transfer) clears a previous cancellation.
+        using var transfer = CancellationTokenSource.CreateLinkedTokenSource(updateLifetime.Token);
+        updateTransferCancellation = transfer;
+        downloadingUpdate = true; updateDownloadFailed = false; downloadedUpdateBytes = 0; updateStatus = "";
+        try
+        {
+            UpdateFeed.SaveDownloadCancelled(store, asset, false);
+            cancelledUpdate = null;
+            var progress = new Progress<long>(n =>
+            {
+                if (updateTransferCancellation == transfer && downloadingUpdate && !transfer.IsCancellationRequested)
+                    downloadedUpdateBytes = n;
+            });
+            var path = await UpdateDownload.DownloadAsync(asset, UpdateDownload.DownloadsFolder(), progress, transfer.Token);
+            if (!ready || availableUpdate != asset) return;
+            verifiedUpdatePath = path; downloadedUpdateBytes = asset.Size;
+        }
+        catch (OperationCanceledException) when (transfer.IsCancellationRequested)
+        {
+            if (ready) updateStatus = T("Preuzimanje otkazano.", "Download cancelled.");
+            downloadedUpdateBytes = 0;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine("Update download: " + ex.GetType().Name);
+            updateDownloadFailed = true;
+            updateStatus = T("Preuzimanje nije uspjelo.", "Download failed.");
+            downloadedUpdateBytes = 0;
+        }
+        finally
+        {
+            updateTransferCancellation = null;
+            downloadingUpdate = false;
+            if (ready) RefreshUpdateButton();
+        }
+    }
+    private void CancelUpdateDownload()
+    {
+        if (!downloadingUpdate || updateTransferCancellation is not { } transfer || availableUpdate is not { } asset) return;
+        cancelledUpdate = asset;
+        // Keep explicit cancellation across automatic checks and Manager restarts. Never cancel from dialog close.
+        try { UpdateFeed.SaveDownloadCancelled(store, asset, true); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine("Update cancel preference: " + ex.GetType().Name); }
+        transfer.Cancel();
+    }
+    private bool AutomaticInstallAllowed() => UpdateFeed.AutoEnabled(store) && UpdateFeed.AutoDownloadEnabled(store) && UpdateFeed.AutoInstallEnabled(store);
+    private bool OtherDialogOpen() => Root.XamlRoot is null || VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Count != 0;
+    private async Task TryAutomaticInstallAsync()
+    {
+        if (!ready || exiting || activeUserOperations != 0 || checkingUpdate || downloadingUpdate || installingUpdate || updateDialogOpen || settingsEditor is not null || tipsWindow is not null || googleOperation || !AutomaticInstallAllowed() || availableUpdate is not { } asset || verifiedUpdatePath is null || DownloadCancelled(asset) || UpdateFeed.AutoInstallAttempted(store, asset) || OtherDialogOpen() || UpdateInstall.HasRunningHmi(store)) return;
+        await InstallUpdateAsync(true);
+    }
+    private async Task InstallUpdateAsync(bool automatic)
+    {
+        if (!ready || exiting || checkingUpdate || downloadingUpdate || installingUpdate || availableUpdate is not { } asset || verifiedUpdatePath is not { } path) return;
+        installingUpdate = true; updateStatus = "";
+        bool feedVerified = false, fileVerified = false;
+        try
+        {
+            // Re-read the signed stable feed immediately before installation. A withdrawn release is not actionable.
+            var fresh = await UpdateFeed.CheckAsync(InstalledUpdateVersion, updateLifetime.Token);
+            if (!ready) return;
+            if (fresh != asset) { SetUpdateOffer(fresh); updateStatus = T("Ponovno provjeri ažuriranja.", "Check for updates again."); return; }
+            feedVerified = true;
+            await using var verified = await UpdateInstall.OpenVerifiedAsync(path, asset, updateLifetime.Token);
+            fileVerified = true;
+            updateLifetime.Token.ThrowIfCancellationRequested();
+            using var gate = InstallationGate.TryEnter();
+            if (gate is null || !ready || exiting || activeUserOperations > (automatic ? 0 : updateDialogOpen ? 2 : 1) || googleOperation || settingsEditor is not null || tipsWindow is not null || (automatic && (updateDialogOpen || OtherDialogOpen() || !AutomaticInstallAllowed())))
+            { updateStatus = T("Pričekaj završetak radnje.", "Wait for the operation to finish."); return; }
+            if (checkingUpdate || availableUpdate != asset) return;
+            if (UpdateInstall.HasRunningHmi(store))
+            { updateStatus = T("Prvo zatvori HMI prozor.", "Close the HMI window first."); return; }
+            // Do not repeatedly reopen Setup after a user cancels it, even after a Manager restart.
+            UpdateFeed.MarkAutoInstallAttempt(store, asset);
+            UpdateInstall.StartVerified(verified);
+            updateInstallerStarted = true; exiting = true; ready = false;
+            if (activeUpdateDialog is { } dialog) dialog.Hide();
+            else DispatcherQueue.TryEnqueue(() => Close());
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine("Update install: " + ex.GetType().Name);
+            if (!feedVerified) SetUpdateOffer(null);
+            else if (!fileVerified) { verifiedUpdatePath = null; downloadedUpdateBytes = 0; }
+            updateStatus = T("Pokretanje instalacije nije uspjelo.", "Unable to start installation.");
+        }
+        finally { installingUpdate = false; if (ready) RefreshUpdateButton(); }
     }
     private void Update_Click(object sender, RoutedEventArgs e) => Run(ShowUpdateAsync);
     private async Task ShowUpdateAsync()
     {
         if (availableUpdate is not { } asset || updateDialogOpen) return;
         updateDialogOpen = true;
-        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(updateLifetime.Token);
-        var panel = new StackPanel { Spacing = 10 };
-        panel.Children.Add(new TextBlock { Text = DisplayUpdateVersion(InstalledUpdateVersion) + " → " + DisplayUpdateVersion(asset.Version) + " (" + asset.Architecture + ")" });
-        panel.Children.Add(new ScrollViewer { MaxHeight = 200, Content = new TextBlock { Text = asset.Notes, TextWrapping = TextWrapping.Wrap } });
-        var download = new Button { Content = T("Preuzmi", "Download") };
-        var install = new Button { Content = T("Instaliraj", "Install"), IsEnabled = false, Visibility = Visibility.Collapsed };
-        var progress = new ProgressBar { Minimum = 0, Maximum = asset.Size, Visibility = Visibility.Collapsed };
+        // Small, fixed-purpose dialog. Release notes remain on GitHub, not in this window.
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = DisplayUpdateVersion(InstalledUpdateVersion) + " → " + DisplayUpdateVersion(asset.Version) + " (" + asset.Architecture + ")",
+            TextWrapping = TextWrapping.Wrap, FlowDirection = FlowDirection.LeftToRight
+        });
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        panel.Children.Add(download); panel.Children.Add(progress); panel.Children.Add(status); panel.Children.Add(install);
-        var dialog = Dialog(T("Ažuriranja", "Updates"), panel, "");
-        dialog.PrimaryButtonText = "";
+        var progress = new ProgressBar { Minimum = 0, Maximum = 100 };
+        var percent = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, FlowDirection = FlowDirection.LeftToRight };
+        panel.Children.Add(status); panel.Children.Add(progress); panel.Children.Add(percent);
+        var dialog = Dialog(T("Ažuriranja", "Updates"), panel, T("Preuzmi", "Download"));
+        activeUpdateDialog = dialog;
         dialog.DefaultButton = ContentDialogButton.Close;
         dialog.CloseButtonText = T("Zatvori", "Close");
-        Task? pending = null;
-        string? verifiedPath = null;
-        bool startedInstaller = false;
-        async Task Download()
+        void Refresh()
         {
-            download.IsEnabled = false; install.IsEnabled = false; verifiedPath = null; progress.Visibility = Visibility.Visible;
-            // A previously displayed release must not remain actionable after a failed check.
-            if (checkingUpdate || availableUpdate != asset)
-            {
-                progress.Visibility = Visibility.Collapsed;
-                status.Text = T("Ponovno provjeri ažuriranja.", "Check for updates again.");
-                download.IsEnabled = true;
-                return;
-            }
-            try
-            {
-                var path = await UpdateDownload.DownloadAsync(asset, UpdateDownload.DownloadsFolder(), new Progress<long>(n => progress.Value = n), cancel.Token);
-                progress.Value = asset.Size;
-                verifiedPath = path;
-                status.Text = T("Provjereni installer spremljen je u Downloads.", "Verified installer saved in Downloads.") + "\n" + path + "\n\n" + T("Instaliraj otvara instalaciju i zatvara samo upravitelj. Prvo zatvori sve HMI prozore.", "Install opens Setup and closes only the manager. Close all HMI windows first.");
-                install.Visibility = Visibility.Visible;
-                install.IsEnabled = !cancel.IsCancellationRequested;
-            }
-            catch (OperationCanceledException) { status.Text = T("Preuzimanje otkazano.", "Download cancelled."); }
-            catch (Exception) { status.Text = T("Preuzimanje nije uspjelo.", "Download failed."); }
-            finally { download.IsEnabled = !cancel.IsCancellationRequested; }
+            bool current = availableUpdate == asset;
+            bool downloaded = current && verifiedUpdatePath is not null;
+            bool transferring = current && downloadingUpdate;
+            bool cancelling = transferring && updateTransferCancellation?.IsCancellationRequested == true;
+            bool showProgress = transferring || downloaded;
+            progress.Visibility = percent.Visibility = showProgress ? Visibility.Visible : Visibility.Collapsed;
+            progress.Value = downloaded ? 100 : Math.Clamp(100.0 * downloadedUpdateBytes / asset.Size, 0, 100);
+            percent.Text = $"{Math.Floor(progress.Value):F0}%";
+            // Primary action stays in the native dialog footer, outside any scrolling content.
+            string action = transferring ? T("Prekini preuzimanje", "Cancel download") : downloaded ? T("Instaliraj", "Install") : T("Preuzmi", "Download");
+            if (dialog.PrimaryButtonText != action) dialog.PrimaryButtonText = action;
+            dialog.IsPrimaryButtonEnabled = current && !checkingUpdate && !installingUpdate && !cancelling;
+            status.Text = !current ? T("Ponovno provjeri ažuriranja.", "Check for updates again.")
+                : installingUpdate ? T("Pričekaj završetak radnje.", "Wait for the operation to finish.")
+                : checkingUpdate ? T("Provjera je u tijeku.", "Checking for updates.")
+                : cancelling ? T("Pričekaj završetak radnje.", "Wait for the operation to finish.")
+                : transferring ? (downloadedUpdateBytes >= asset.Size ? T("Provjera preuzete datoteke…", "Verifying download…") : T("Preuzimanje…", "Downloading…"))
+                : !string.IsNullOrEmpty(updateStatus) ? updateStatus
+                : downloaded ? T("Spremno za instalaciju.", "Ready to install.")
+                : DownloadCancelled(asset) ? T("Preuzimanje otkazano.", "Download cancelled.")
+                : T("Dostupno je ažuriranje.", "Update available.");
         }
-        async Task Install()
+        dialog.PrimaryButtonClick += (_, args) =>
         {
-            if (verifiedPath is not { } path || checkingUpdate || availableUpdate != asset)
-            {
-                status.Text = T("Ponovno provjeri ažuriranja.", "Check for updates again.");
-                return;
-            }
-            download.IsEnabled = false; install.IsEnabled = false;
-            try
-            {
-                // Hashing is asynchronous. The launch gate must be acquired only
-                // afterwards and must not be held across an await.
-                await using var verified = await UpdateInstall.OpenVerifiedAsync(path, asset, cancel.Token);
-                cancel.Token.ThrowIfCancellationRequested();
-                using var gate = InstallationGate.TryEnter();
-                if (gate is null || !ready || googleOperation || settingsEditor is not null)
-                {
-                    status.Text = T("Pričekaj završetak radnje.", "Wait for the operation to finish.");
-                    return;
-                }
-                if (checkingUpdate || availableUpdate != asset)
-                {
-                    status.Text = T("Ponovno provjeri ažuriranja.", "Check for updates again.");
-                    return;
-                }
-                if (UpdateInstall.HasRunningHmi(store))
-                {
-                    status.Text = T("Prvo zatvori HMI prozor.", "Close the HMI window first.");
-                    return;
-                }
-                // Separate install consent was the click on Install. Setup also
-                // checks processes under its own gate immediately before writing.
-                UpdateInstall.StartVerified(verified);
-                startedInstaller = true;
-                exiting = true;
-                ready = false;
-                dialog.Hide();
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine("Update install: " + ex.GetType().Name);
-                status.Text = T("Pokretanje instalacije nije uspjelo.", "Unable to start installation.");
-            }
-            finally
-            {
-                if (!startedInstaller && !cancel.IsCancellationRequested) { download.IsEnabled = true; install.IsEnabled = true; }
-            }
-        }
-        download.Click += (_, _) => { if (pending is null || pending.IsCompleted) pending = Download(); };
-        install.Click += (_, _) => { if (pending is null || pending.IsCompleted) pending = Install(); };
+            args.Cancel = true; // Do not dismiss the view when taking an action.
+            if (availableUpdate != asset || checkingUpdate || installingUpdate) return;
+            if (downloadingUpdate) CancelUpdateDownload();
+            else if (verifiedUpdatePath is not null) Run(() => InstallUpdateAsync(false));
+            else Run(DownloadUpdateAsync);
+            Refresh();
+        };
+        // This timer belongs to the view only; closing the view does not cancel the transfer.
+        var viewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        viewTimer.Tick += (_, _) => Refresh(); Refresh(); viewTimer.Start();
         try { await dialog.ShowAsync(); }
         finally
         {
-            cancel.Cancel();
-            if (pending is not null) await pending;
-            updateDialogOpen = false;
-            if (startedInstaller) Close();
+            viewTimer.Stop(); activeUpdateDialog = null; updateDialogOpen = false;
+            if (updateInstallerStarted) Close();
         }
     }
 }

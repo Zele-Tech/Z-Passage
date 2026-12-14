@@ -51,7 +51,7 @@ internal static class UpdateInstall
     }
 
     // Normal interactive setup and UAC. No silent flags, privilege bypass or
-    // forced exit. Called only after the user's separate install click.
+    // forced exit. Called only after the user's explicit install click or saved automatic-install consent.
     internal static void StartVerified(FileStream verified)
     {
         using var child = Process.Start(new ProcessStartInfo(verified.Name)

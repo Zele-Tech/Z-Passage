@@ -26,13 +26,11 @@ internal static class UpdateDownload
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
     }
-    internal static async Task<string> DownloadAsync(UpdateAsset asset, string directory, IProgress<long>? progress, CancellationToken ct)
+    internal static async Task<string?> FindVerifiedAsync(UpdateAsset asset, string directory, CancellationToken ct)
     {
         if (Path.GetFileName(asset.FileName) != asset.FileName || asset.Url.Scheme != Uri.UriSchemeHttps) throw new InvalidDataException("Invalid download metadata.");
-        Directory.CreateDirectory(directory);
+        if (!Directory.Exists(directory)) return null;
         string destination = Path.Combine(directory, asset.FileName);
-        // Reuse only cryptographically verified files, including copies created
-        // when an unrelated file occupied the canonical name on an earlier download.
         if (await IsReusableAsync(destination, asset, ct)) return destination;
         string stem = Path.GetFileNameWithoutExtension(asset.FileName);
         foreach (var candidate in Directory.EnumerateFiles(directory, stem + "-*.exe"))
@@ -43,6 +41,13 @@ internal static class UpdateDownload
             string suffix = candidateStem[(stem.Length + 1)..];
             if (Guid.TryParseExact(suffix, "N", out _) && await IsReusableAsync(candidate, asset, ct)) return candidate;
         }
+        return null;
+    }
+    internal static async Task<string> DownloadAsync(UpdateAsset asset, string directory, IProgress<long>? progress, CancellationToken ct)
+    {
+        if (await FindVerifiedAsync(asset, directory, ct) is { } reusable) return reusable;
+        Directory.CreateDirectory(directory);
+        string destination = Path.Combine(directory, asset.FileName);
         string partial = Path.Combine(directory, ".z-passage-" + Guid.NewGuid().ToString("N") + ".part");
         bool ownsPartial = false;
         try

@@ -111,6 +111,14 @@ def main():
     version,display,files=draft.verify_export(checks,publisher)
     if publisher.version_tuple(version)<=current:
         raise ValueError('Build version must be newer than the current stable channel; no publication performed')
+    # A withdrawn version must never be published again after rollback.
+    existing = publisher.captured('gh','release','view','v'+version,'--repo',REPO,'--json','body,isPrerelease')
+    if existing.returncode == 0:
+        status=json.loads(existing.stdout)
+        if status['isPrerelease'] or '<!-- z-passage-withdrawn -->' in (status.get('body') or ''):
+            raise ValueError('Withdrawn or prerelease version cannot be reused; increment version')
+    elif 'release not found' not in existing.stderr.lower():
+        raise RuntimeError(existing.stderr.strip())
     if not args.private_key.is_file(): raise ValueError('Existing signing key not found. Do not generate a replacement.')
     notes=release_notes(version,display)
     marker=checks.jsonfile(ROOT/'installer_output/github-export.json')
@@ -133,6 +141,12 @@ def main():
         if checks.digest(f)!=asset['sha256']: raise ValueError('Signed installer differs from verified build')
     # Recheck version before changing GitHub. The underlying publisher also uses an R2 ETag guard.
     if preflight(args,publisher)!=current: raise ValueError('Stable changed during preparation; review and restart')
+    rollback=load('Rollback-Release')
+    previous_raw,previous_data,_=rollback.read_current(args,publisher)
+    if publisher.version_tuple(previous_data['version'])!=current:
+        raise ValueError('Stable changed before backup')
+    rollback.archive(previous_raw,publisher)
+    rollback.archive((candidate/publisher.BUNDLE).read_bytes(),publisher)
     with tempfile.TemporaryDirectory(prefix='zp-notes-') as tmp:
         args.notes_file=Path(tmp)/'notes.txt';args.notes_file.write_text(notes,encoding='utf-8')
         push_source(draft,publisher,source,version)

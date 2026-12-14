@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.17 (V1.00.17)
+
+- Fixed update downloads being cancelled and losing their install-ready state when the update dialog is closed.
+- Added automatic background downloading and an opt-in automatic interactive installer launch when no HMI sessions are active.
+- Reuse verified installers after restarting the Manager; recheck the signed stable release and installer SHA-256 before launch.
+- Simplified the update dialog to version, short status and numeric 0–100% progress; download, cancel and install actions stay visible in the dialog footer. Detailed release notes remain on GitHub.
+- Highlight verified, ready-to-install updates in yellow and allow explicit download cancellation without automatically restarting the same release.
+- Retain the release publication and emergency rollback tools.
+
 ## 1.0.16 (V1.00.16)
 
 - Simplified owner-operated publishing using the locally protected R2 profile, verified build export and existing update key.

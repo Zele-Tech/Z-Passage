@@ -223,8 +223,7 @@ public sealed partial class MainWindow : Window
         UpdateSearchLabel();
         var settingsName = T("Postavke", "Settings");
         var supportName = T("Napojnice", "Tips");
-        ToolTipService.SetToolTip(UpdateButton, T("Ažuriranja", "Updates"));
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(UpdateButton, T("Ažuriranja", "Updates"));
+        RefreshUpdateButton();
         ToolTipService.SetToolTip(SettingsButton, settingsName);
         ToolTipService.SetToolTip(SupportButton, supportName);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SettingsButton, settingsName);
@@ -233,7 +232,13 @@ public sealed partial class MainWindow : Window
     }
     private void Error(Exception e) { Notice.Severity = InfoBarSeverity.Error; Notice.Message = UserFacingError.Describe(e, config.Language); Notice.IsOpen = true; }
     private void Message(string text) { Notice.Severity = InfoBarSeverity.Success; Notice.Message = text; Notice.IsOpen = true; }
-    private async void Run(Func<Task> act) { try { await act(); } catch (Exception e) { Error(e); } }
+    private int activeUserOperations;
+    private async void Run(Func<Task> act)
+    {
+        activeUserOperations++;
+        try { await act(); } catch (Exception e) { Error(e); }
+        finally { activeUserOperations--; }
+    }
     private void RefreshList()
     {
         if (!ready) return;
@@ -641,6 +646,8 @@ public sealed partial class MainWindow : Window
             new StartupStore(store).Update(c => c with { StartManager = startManager.IsChecked == true, StartInTray = startInTray.IsChecked == true });
             selected.Viewer.Save(store); selected.Advanced.Save(store); DeviceViewerSettings.PublishAll(store);
             UpdateFeed.SaveAuto(store, updateSettings.Auto.IsChecked == true);
+            UpdateFeed.SaveDownloadOptions(store, updateSettings.AutoDownload.IsChecked == true, updateSettings.AutoInstall.IsChecked == true);
+            if (UpdateFeed.AutoEnabled(store)) _ = CheckUpdatesAsync();
             bool previewBefore=GooglePreviewPreference.Load(store), previewAfter=google.Preview.IsOn;
             if(previewBefore!=previewAfter)GooglePreviewPreference.Save(store,previewAfter);
             AppearancePreferences.Save(store, PreviewMaterial());

@@ -5,18 +5,24 @@ R=Path(__file__).resolve().parents[1]; M=R/'manager/ZPassage'
 U=(M/'MainWindow.Updates.cs').read_text(); I=(R/'installer/Z-Passage.iss').read_text(encoding='utf-8-sig')
 G=(M/'InstallationGate.cs').read_text(); A=(M/'UpdateInstall.cs').read_text()
 class Phase13(unittest.TestCase):
-    def test_separate_install_click(self):
-        d=U.split('async Task Download()',1)[1].split('async Task Install()',1)[0]
+    def test_separate_install_click_or_saved_opt_in(self):
+        d=U.split('private async Task DownloadUpdateAsync()',1)[1].split('private bool AutomaticInstallAllowed',1)[0]
         self.assertNotIn('StartVerified',d)
-        self.assertIn('verifiedPath = path;',d)
-        self.assertIn('install.Click +=',U)
-        self.assertIn('Visibility = Visibility.Collapsed',U)
+        self.assertIn('verifiedUpdatePath = path;',d)
+        self.assertIn('else if (verifiedUpdatePath is not null) Run(() => InstallUpdateAsync(false))',U)
+        auto=U.split('private async Task TryAutomaticInstallAsync()',1)[1].split('private async Task InstallUpdateAsync',1)[0]
+        self.assertIn('!AutomaticInstallAllowed()',auto)
+        self.assertIn('AutoInstallAttempted',auto)
+        self.assertIn('await InstallUpdateAsync(true)',auto)
     def test_recheck_and_consent(self):
-        d=U.split('async Task Install()',1)[1]
-        for a,b in [('OpenVerifiedAsync','InstallationGate.TryEnter'),('InstallationGate.TryEnter','HasRunningHmi'),('HasRunningHmi','StartVerified'),('StartVerified','startedInstaller = true'),('startedInstaller = true','if (startedInstaller) Close()')]: self.assertLess(d.index(a),d.index(b))
+        d=U.split('private async Task InstallUpdateAsync',1)[1].split('private void Update_Click',1)[0]
+        for a,b in [('UpdateFeed.CheckAsync','OpenVerifiedAsync'),('OpenVerifiedAsync','InstallationGate.TryEnter'),('InstallationGate.TryEnter','HasRunningHmi'),('HasRunningHmi','StartVerified'),('StartVerified','updateInstallerStarted = true')]: self.assertLess(d.index(a),d.index(b))
         self.assertIn('googleOperation || settingsEditor is not null',d)
         self.assertIn('availableUpdate != asset',d)
-        self.assertIn('cancel.Token.ThrowIfCancellationRequested()',d)
+        self.assertIn('updateLifetime.Token.ThrowIfCancellationRequested()',d)
+        self.assertIn('fresh != asset',d)
+        self.assertIn('MarkAutoInstallAttempt',d)
+        self.assertIn('if (updateInstallerStarted) Close()',U)
     def test_verified_handle_and_no_forced_close(self):
         self.assertIn('FileShare.Read',A); self.assertIn('FileAttributes.ReparsePoint',A)
         self.assertIn('SHA256.HashDataAsync',A); self.assertIn('FixedTimeEquals',A)

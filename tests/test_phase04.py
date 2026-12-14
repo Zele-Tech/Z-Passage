@@ -8,7 +8,7 @@ class Phase04(unittest.TestCase):
    self.assertIn(x,s)
  def test_ui(self):
   s=(M/'MainWindow.Updates.cs').read_text()
-  for x in ['TimeSpan.FromHours(24)','UpdateFeed.AutoEnabled(store)','Visibility.Collapsed','download.Click','cancel.Cancel()','UpdateDownload.DownloadAsync']:
+  for x in ['TimeSpan.FromHours(24)','UpdateFeed.AutoEnabled(store)','Visibility.Collapsed','dialog.PrimaryButtonClick','updateLifetime.Cancel()','UpdateDownload.DownloadAsync']:
    self.assertIn(x,s)
   self.assertNotIn('Process.Start',s)  # Shell execution is isolated in UpdateInstall.
  def test_key_packaging(self):
