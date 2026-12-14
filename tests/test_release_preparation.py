@@ -19,7 +19,7 @@ class ReleasePreparationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             out=Path(temp)/'source.zip';pack.pack(ROOT,out)
             with ZipFile(out) as z:
-                for name in ['LICENSE','COPYRIGHT.md','README.md','.gitignore','engine-source/FORK_CHANGES.md','patches/0025-licence-notices.patch','manager/ZPassage/GoogleSyncContract.cs']:
+                for name in ['LICENSE','LICENSE-MIT.txt','COPYRIGHT.md','README.md','.gitignore','engine-source/FORK_CHANGES.md','patches/0025-licence-notices.patch','manager/ZPassage/GoogleSyncContract.cs']:
                     self.assertIn(ROOT.name+'/'+name,z.namelist())
                 self.assertIsNone(z.testzip())
                 self.assertFalse(any("/private-handoff/" in n for n in z.namelist()))

@@ -308,10 +308,13 @@ function New-TargetToolchain($cfg,[string]$Stamp) {
     $out = Join-Path $dir "$($cfg.Repo)-$Stamp.cmake"
     $prefix = $cfg.Prefix.Replace('\','/')
     $bin = $cfg.Bin.Replace('\','/')
+    $mappedRoot = $root.Replace('\','/')
     # Same Windows OS, target compiler can run generated ARM64/x64 binaries on Windows 11 ARM64.
     @"
 set(CMAKE_C_COMPILER "$bin/$($cfg.Compiler).exe")
 set(CMAKE_CXX_COMPILER "$bin/$($cfg.Cxx).exe")
+set(CMAKE_C_FLAGS_INIT "-ffile-prefix-map=\"$mappedRoot\"=/_/Z-Passage")
+set(CMAKE_CXX_FLAGS_INIT "-ffile-prefix-map=\"$mappedRoot\"=/_/Z-Passage")
 set(CMAKE_RC_COMPILER "$bin/$($cfg.Rc).exe")
 set(CMAKE_MAKE_PROGRAM "$bin/ninja.exe" CACHE FILEPATH "" FORCE)
 set(CMAKE_PREFIX_PATH "$prefix" CACHE PATH "" FORCE)

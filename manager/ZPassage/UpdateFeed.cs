@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT OR GPL-2.0-or-later
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 using System.Text.Json;

@@ -13,8 +13,11 @@ def verify(root):
     files = {p.relative_to(engine).as_posix(): p.read_bytes() for p in engine.rglob('*') if p.is_file()}
     if files['LICENCE.TXT'] != upstream['LICENCE.TXT'] or (root/'LICENSE').read_bytes() != upstream['LICENCE.TXT']:
         raise ValueError('GPL text changed or missing')
-    for f in ('COPYRIGHT.md','README.md','installer/THIRD_PARTY.txt','engine-source/FORK_CHANGES.md'):
+    for f in ('COPYRIGHT.md','README.md','LICENSE-MIT.txt','installer/THIRD_PARTY.txt','engine-source/FORK_CHANGES.md'):
         if not (root/f).is_file(): raise ValueError(f'Missing {f}')
+    import hashlib
+    if hashlib.sha256((root/'LICENSE-MIT.txt').read_bytes().replace(b'\r\n', b'\n')).hexdigest() != 'd6661f717ae1c3b0a05de9e32a1436a46f38f07541670083bd2ab568977615fc':
+        raise ValueError('Manager MIT license missing or changed')
     if upstream.keys() - files.keys(): raise ValueError('Missing upstream files')
     changed = [k for k in upstream if files[k] != upstream[k]]
     for k in changed:
@@ -30,7 +33,7 @@ def verify(root):
         if f'`{k}`' not in (engine/'FORK_CHANGES.md').read_text(encoding="utf-8") and k != 'FORK_CHANGES.md':
             raise ValueError(f'Unrecorded fork file: {k}')
     for f in (root/'manager').rglob('*.cs'):
-        if not {'obj','bin'}.intersection(f.relative_to(root).parts) and b'SPDX-License-Identifier: GPL-2.0-or-later' not in f.read_bytes()[:256]:
+        if not {'obj','bin'}.intersection(f.relative_to(root).parts) and b'SPDX-License-Identifier: MIT OR GPL-2.0-or-later' not in f.read_bytes()[:256]:
             raise ValueError(f'Missing manager source licence: {f.name}')
     return len(changed),len(added)
 

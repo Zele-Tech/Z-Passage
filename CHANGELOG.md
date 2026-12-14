@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.15 (V1.00.15)
+
+- Original Manager code has an additional MIT licensing option; existing GPL rights, TigerVNC and vendor licenses remain unchanged. Both license texts accompany the source and installers.
+
+- Password-key Worker uses manual redirect handling and rejects all non-success responses; Google identity and account-key derivation are unchanged.
+- Versioned GitHub and Cloudflare staging folders are exported after both installers pass technical gates.
+- Private release preparation is separated from public downloads and stable updates.
+- Persistent, hash-verified native source cache is retained across versions.
+
 ## 1.0.12 (V1.00.12)
 
 - Automatic Google Drive synchronization for supported profile changes and deletions, without per-change approval dialogs.

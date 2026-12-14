@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT OR GPL-2.0-or-later
 // Original Z-Passage contribution, Zele-Tech (2026).
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -620,7 +620,7 @@ public sealed partial class MainWindow : Window
         settings.AddSection(T("Profili i sinkronizacija", "Profiles and sync"), profiles, Symbol.Sync);
         var about = new StackPanel { Spacing = 12 };
         about.Children.Add(new TextBlock { Text = $"Z-Passage {DisplayUpdateVersion(InstalledUpdateVersion)} — Zele-Tech", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-        about.Children.Add(new TextBlock { Text = T("Projekt otvorenog koda (GPL-2.0-or-later). HMI se temelji na TigerVNC 1.16.2. Licence drugih komponenti ostaju na snazi. Ovo je razvojna verzija.", "Open-source project (GPL-2.0-or-later). HMI based on TigerVNC 1.16.2. Third-party licences remain applicable. This is a development version."), TextWrapping = TextWrapping.Wrap });
+        about.Children.Add(new TextBlock { Text = T("Projekt otvorenog koda (MIT OR GPL-2.0-or-later). HMI se temelji na TigerVNC 1.16.2. Licence drugih komponenti ostaju na snazi. Ovo je razvojna verzija.", "Open-source project (MIT OR GPL-2.0-or-later). HMI based on TigerVNC 1.16.2. Third-party licences remain applicable. This is a development version."), TextWrapping = TextWrapping.Wrap });
         var licenses = new Button { Content = T("Licence i izvorni kod", "Licences and source code") };
         licenses.Click += async (_, _) => {
             try {

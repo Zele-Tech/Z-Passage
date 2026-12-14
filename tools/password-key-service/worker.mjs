@@ -18,7 +18,7 @@ async function getGoogleKey(kid) {
   if (known && now < cache.expires) return known;
   // Bound the upstream traffic from unknown key IDs during Google key rotation.
   if (now < cache.expires && now - cache.fetched < 30_000) return null;
-  const response = await fetch(googleKeys, { redirect: "error", signal: AbortSignal.timeout(5000) });
+  const response = await fetch(googleKeys, { redirect: "manual", signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error("issuer unavailable");
   const { keys } = await response.json();
   if (!Array.isArray(keys) || keys.length === 0 || keys.length > 32) throw new Error("issuer keys invalid");

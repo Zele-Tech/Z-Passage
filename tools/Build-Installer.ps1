@@ -14,7 +14,7 @@ $versionNodes = @($project.SelectNodes('/Project/PropertyGroup/Version'))
 if ($versionNodes.Count -ne 1) { throw 'Expected exactly one project Version element' }
 $version = $versionNodes[0].InnerText.Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid project version' }
-$displayVersion = $version -replace '\.0$',''
+$displayVersion = $version
 & $Python (Join-Path $PSScriptRoot 'Verify-Windows-Binaries.py') --arch $Architecture --manager $manager --with-engine
 if ($LASTEXITCODE -ne 0) { throw 'Installer payload architecture verification failed' }
 foreach ($relative in @('Z-Passage.pri','App.xbf','MainWindow.xbf','Assets/HeaderIcon.png','Assets/GoogleG.png','Assets/Z-Passage.ico','engine/TigerVNC-LICENCE.txt')) {
@@ -35,14 +35,18 @@ foreach ($name in @('HeaderIcon.png','GoogleG.png','update-public.pem')) {
         if ($LASTEXITCODE -ne 0) { throw 'Invalid installer update trust key' }
     }
 }
+& $Python (Join-Path $PSScriptRoot 'Release-Checks.py') --prepare-payload $manager
+if ($LASTEXITCODE -ne 0) { throw 'Payload privacy or OAuth verification failed' }
 $notices = Join-Path $root "build/installer-notices-$rid"
 if (Test-Path -LiteralPath $notices) { throw "Installer notices already exist: $notices" }
 New-Item -ItemType Directory -Path $notices | Out-Null
 & $Python (Join-Path $PSScriptRoot 'Pack-InstallerSource.py') --output (Join-Path $notices "Z-Passage-V$displayVersion-Source.zip")
 if ($LASTEXITCODE -ne 0) { throw 'Source bundle creation failed' }
+& $Python (Join-Path $PSScriptRoot 'Release-Checks.py') --source-scan (Join-Path $notices "Z-Passage-V$displayVersion-Source.zip")
+if ($LASTEXITCODE -ne 0) { throw 'Public source privacy verification failed' }
 & $Python (Join-Path $PSScriptRoot 'Inventory-Payload.py') --payload $manager --prefix $DependencyPrefix --pacman (Join-Path $MsysRoot 'usr/bin/pacman.exe') --arch $Architecture --output (Join-Path $notices 'PAYLOAD-INVENTORY.json')
 if ($LASTEXITCODE -ne 0) { throw 'Payload inventory failed' }
-foreach ($name in @('LICENSE','COPYRIGHT.md','README.md')) { Copy-Item -LiteralPath (Join-Path $root $name) -Destination $notices }
+foreach ($name in @('LICENSE','LICENSE-MIT.txt','COPYRIGHT.md','README.md')) { Copy-Item -LiteralPath (Join-Path $root $name) -Destination $notices }
 Copy-Item -LiteralPath (Join-Path $root 'engine-source/FORK_CHANGES.md') -Destination $notices
 # Capture toolchain package versions and available license texts, for audit.
 $packages = & (Join-Path $MsysRoot 'usr/bin/pacman.exe') -Q
@@ -51,7 +55,11 @@ $packages | Set-Content -LiteralPath (Join-Path $notices 'MSYS2-packages.txt') -
 $licenses = Join-Path $DependencyPrefix 'share/licenses'
 if (Test-Path -LiteralPath $licenses) { Copy-Item -LiteralPath $licenses -Destination (Join-Path $notices 'MSYS2-licenses') -Recurse }
 $tarExe = Join-Path $env:SystemRoot 'System32/tar.exe'
+& $Python (Join-Path $PSScriptRoot 'Release-Checks.py') --dependencies $notices
+if ($LASTEXITCODE -ne 0) { throw 'Exact dependency source verification failed' }
 & $Python (Join-Path $PSScriptRoot 'Collect-SupplementalNotices.py') --inventory (Join-Path $notices 'PAYLOAD-INVENTORY.json') --notices $notices --tar $tarExe
 if ($LASTEXITCODE -ne 0) { throw 'Supplemental dependency notices failed; installer not compiled' }
 Copy-Item -LiteralPath (Join-Path $root 'installer/THIRD_PARTY.txt') -Destination $notices
+& $Python (Join-Path $PSScriptRoot 'Release-Checks.py') --runtime-notices $notices --payload $manager --rid $rid
+if ($LASTEXITCODE -ne 0) { throw 'Microsoft/.NET runtime notices verification failed' }
 & (Join-Path $PSScriptRoot 'Compile-Installer.ps1') -Architecture $Architecture -ISCC $ISCC -Version $version -Stamp $Stamp

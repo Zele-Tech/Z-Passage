@@ -1,4 +1,4 @@
-﻿#ifndef TargetArch
+#ifndef TargetArch
   #error TargetArch must be ARM64 or x64. Use BUILD.cmd.
 #endif
 #ifndef AppVersion
@@ -45,6 +45,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 SetupLogging=yes
+LicenseFile={#Notices}\Microsoft-Runtime-Terms.txt
 CloseApplications=no
 RestartApplications=no
 SetupIconFile={#IconFile}
@@ -97,9 +98,10 @@ Name: "desktopicon"; Description: "{cm:DesktopTask}"; Flags: unchecked
 ; CheckInstallationIdle runs before this phase. Replace the entire old engine, not just the EXE.
 Type: filesandordirs; Name: "{app}\engine"; Check: OwnInstalledPayload
 Type: files; Name: "{app}\licenses\Z-Passage-V*-Source.zip"; Check: OwnInstalledPayload
+Type: files; Name: "{app}\Z-Passage.pdb"; Check: OwnInstalledPayload
 
 [Files]
-Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Payload}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.dbg,*.dSYM,*.map,*.ilk"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Notices}\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
@@ -502,6 +504,12 @@ var
   UninstallKey: String;
 begin
   Result := True;
+  if WizardSilent and (ExpandConstant('{param:ACCEPTMICROSOFTTERMS|0}') <> '1') then
+  begin
+    Log('Silent setup requires /ACCEPTMICROSOFTTERMS=1 after reviewing the Microsoft runtime terms.');
+    Result := False;
+    Exit;
+  end;
   // Inno cannot append to an existing uninstall log in a different directory.
   // Require a one-time uninstall for the development build with the old layout.
   UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{B6D43F9C-1D6E-4D52-9E07-32BFBD37F85E}_is1';

@@ -12,7 +12,7 @@ if ($EngineDirectory) {
   if ($LASTEXITCODE -ne 0) { throw 'Engine architecture gate failed' }
 }
 # Use Visual Studio Developer PowerShell (MSBuild, not Linux dotnet, for native XAML targets).
-& $MSBuildPath $project /restore /t:Publish /p:Configuration=Release /p:Platform=$Architecture /p:RuntimeIdentifier=$rid "/p:PublishDir=$out/" /p:SelfContained=true /p:WindowsAppSDKSelfContained=true
+& $MSBuildPath $project /restore /t:Publish /p:Configuration=Release /p:Platform=$Architecture /p:RuntimeIdentifier=$rid "/p:PublishDir=$out/" /p:SelfContained=true /p:WindowsAppSDKSelfContained=true /p:DebugType=none /p:DebugSymbols=false "/p:PathMap=$root=/_/Z-Passage"
 if ($LASTEXITCODE -ne 0) { throw "WinUI build failed ($Architecture)" }
 # Unpackaged WinUI SDK can omit project PRI/XBF from Publish (WindowsAppSDK #6720).
 # Use only the exact target's freshly built output, never a different RID or an old publish.

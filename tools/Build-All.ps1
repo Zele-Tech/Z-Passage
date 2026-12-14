@@ -57,10 +57,17 @@ try {
     try { $owns = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $owns = $true }
     if (-not $owns) { throw 'Another Z-Passage build is running.' }
     Start-Transcript -Path $log | Out-Null; $transcript = $true
+    if (-not $PrepareOnly) {
+        $marker = Join-Path $root 'installer_output/github-export.json'
+        if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }
+    }
     . (Join-Path $PSScriptRoot 'Provision-Windows.ps1')
     . (Join-Path $PSScriptRoot 'Provision-Inno.ps1')
     Write-Host "Targets: $($targets -join ', ') | Log: $log"
     if (-not $NoInstall) { Write-Host 'Missing tools may be installed from Microsoft/MSYS2/Inno Setup. Windows may request UAC. Existing complete toolchains are reused. If packages are missing, MSYS2 requires a full repository upgrade; an existing MSYS2 installation may be updated.' }
+    if (-not $PrepareOnly -and !(Test-Path -LiteralPath (Join-Path $root 'credentials/google-oauth.production.json') -PathType Leaf)) {
+        throw 'Missing credentials/google-oauth.production.json. Copy the existing Google Desktop OAuth JSON before building.'
+    }
     # Shared dependencies are required for all targets. Target-specific failures are isolated.
     $vs = Ensure-VisualStudio $targets
     $dotnet = Ensure-DotNet
@@ -84,6 +91,7 @@ try {
             $env:CC = ''; $env:CXX = ''; $env:CFLAGS = ''; $env:CXXFLAGS = ''; $env:LDFLAGS = ''
             $env:INCLUDE = ''; $env:LIB = ''; $env:LIBPATH = ''; $env:CMAKE_PREFIX_PATH = ''; $env:CMAKE_TOOLCHAIN_FILE = ''
             $rid = if ($arch -eq 'ARM64') { 'win-arm64' } else { 'win-x64' }
+            Invoke-Checked $cfg.Python @((Join-Path $PSScriptRoot 'Release-Checks.py'),'--preflight')
             $tc = New-TargetToolchain $cfg $stamp
             Write-Host "=== $arch : source and PE tests ==="
             Invoke-Checked $cfg.Python @((Join-Path $PSScriptRoot 'Check-Manager-Source.py'))
@@ -112,6 +120,9 @@ try {
             if ($_.ScriptStackTrace) { Write-Host $_.ScriptStackTrace }
             $rc = 1
         } finally { $env:Path = $basePath }
+    }
+    if ($rc -eq 0 -and -not $PrepareOnly -and $Architecture -eq 'Both') {
+        Invoke-Checked $cfg.Python @((Join-Path $PSScriptRoot 'Release-Checks.py'),'--release-assets','--desktop',([Environment]::GetFolderPath('DesktopDirectory')))
     }
     Write-Host '=== Target results ==='
     foreach ($arch in $targets) {

@@ -7,9 +7,42 @@ from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 TOP = ('branding', 'docs', 'installer', 'manager', 'patches', 'tests', 'tools', 'upstream', 'engine-source')
-FILES = ('BUILD.cmd', 'PUBLISH.cmd', 'global.json', 'LICENSE', 'COPYRIGHT.md', 'README.md', 'CHANGELOG.md', 'SECURITY.md', 'CONTRIBUTING.md', '.gitignore', '.gitattributes')
+FILES = ('BUILD.cmd', 'PUBLISH.cmd', 'AZURIRAJ-GITHUB.cmd', 'PRIPREMI-CLOUDFLARE.cmd', 'global.json', 'LICENSE', 'LICENSE-MIT.txt', 'COPYRIGHT.md', 'README.md', 'CHANGELOG.md', 'SECURITY.md', 'CONTRIBUTING.md', '.gitignore', '.gitattributes')
 SKIP = {'bin', 'obj', '__pycache__', '.git', '.vs', 'build', 'work', 'installer_output', 'credentials', 'secrets', 'oauth-tokens', 'previews', 'previews-v2', 'previews-cloud-v2', 'diagnostics', 'private-handoff', 'legacy', 'release-staging', '.venv', 'node_modules'}
 PUBLIC_DOCS = {'docs/BUILD.md', 'docs/PUBLISH.md', 'docs/GOOGLE_SYNC_SETUP.md', 'docs/RELEASE_CHECKLIST.md', 'docs/site/index.html', 'docs/site/icon.png', 'docs/site/style.css', 'docs/site/robots.txt', 'docs/site/sitemap.xml', 'docs/site/download/index.html', 'docs/site/licenses/index.html', 'docs/site/privacy/index.html', 'docs/site/terms/index.html', 'docs/site-integration/README.md', 'docs/site-integration/updates.mjs'}
+PUBLIC_DOCS.update({
+    'docs/site-hr-en/_headers',
+    'docs/site-hr-en/_redirects',
+    'docs/site-hr-en/app.js',
+    'docs/site-hr-en/desktop-demo.css',
+    'docs/site-hr-en/en/download/index.html',
+    'docs/site-hr-en/en/index.html',
+    'docs/site-hr-en/en/licenses/index.html',
+    'docs/site-hr-en/en/privacy/index.html',
+    'docs/site-hr-en/en/screenshots/index.html',
+    'docs/site-hr-en/en/terms/index.html',
+    'docs/site-hr-en/hr/download/index.html',
+    'docs/site-hr-en/hr/index.html',
+    'docs/site-hr-en/hr/licenses/index.html',
+    'docs/site-hr-en/hr/privacy/index.html',
+    'docs/site-hr-en/hr/screenshots/index.html',
+    'docs/site-hr-en/hr/terms/index.html',
+    'docs/site-hr-en/icon.png',
+    'docs/site-hr-en/images/plc-devices-en.jpg',
+    'docs/site-hr-en/images/plc-devices-hr.jpg',
+    'docs/site-hr-en/images/reconnect-connected-en.jpg',
+    'docs/site-hr-en/images/reconnect-connected-hr.jpg',
+    'docs/site-hr-en/images/reconnect-lost-en.jpg',
+    'docs/site-hr-en/images/reconnect-lost-hr.jpg',
+    'docs/site-hr-en/images/reconnect-negotiating-en.jpg',
+    'docs/site-hr-en/images/reconnect-negotiating-hr.jpg',
+    'docs/site-hr-en/images/reconnect-restored-en.jpg',
+    'docs/site-hr-en/images/reconnect-restored-hr.jpg',
+    'docs/site-hr-en/index.html',
+    'docs/site-hr-en/language.js',
+    'docs/site-hr-en/style.css',
+    'docs/site-hr-en/theme.js',
+})
 PRIVATE_DOCS = {'docs/GOOGLE_DEPLOYMENT_STATUS.md', 'docs/DOBROVOLJNA_PODRSKA_PLAN.md', 'docs/AKTIVNI_ZADACI.md', 'docs/DEVELOPMENT_CHECKPOINT.md'}
 PRIVATE_NAMES = {'google-oauth.local.json','google-oauth.production.json','client_secret.json','tokens.json','profiles.json','profiles.json.bak','google-sync-state.local.json','preview-pending.local.json','sync-operation.lock','account-display.bin','sync-diagnostics.log'}
 def is_private(path):

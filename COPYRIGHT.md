@@ -1,7 +1,16 @@
 # Copyright and licensing
 
-Z-Passage original contributions (Manager, build scripts, tests and original artwork): Zele-Tech, 2026. The intended licence for these original contributions is **GPL-2.0-or-later**, as set out in LICENSE. Original authors retain copyright. This does not replace the original licence of any third-party material or grant rights to third-party trademarks. Zele-Tech name and logo identify the project; no endorsement by TigerVNC is implied.
+Z-Passage contains separately licensed components. Original authors retain copyright. These grants cover only original contributions for which the respective contributors hold the necessary rights; they do not relicense third-party material.
 
-`engine-source/` derives from TigerVNC 1.16.2. All original notices and per-file licences apply; see `engine-source/LICENCE.TXT`, `README.rst`, `FORK_CHANGES.md`, and `upstream/SHA256SUMS`. Third-party libraries and Microsoft runtime components retain their own licences and redistribution terms. The presence of a licence text is not a substitute for corresponding source delivery where required.
+| Component | License |
+|---|---|
+| Original Manager source and its contract tests (`manager/`, excluding artwork and third-party material) | MIT OR GPL-2.0-or-later; choose either [LICENSE-MIT.txt](LICENSE-MIT.txt) or [LICENSE](LICENSE). |
+| TigerVNC-derived HMI (`engine-source/`, `patches/`) | Original upstream per-file terms and GPL for the fork's GPL contributions. See `engine-source/LICENCE.TXT`, `FORK_CHANGES.md`, and the matching source. |
+| Other original Z-Passage contributions, including build scripts, other tests, service code and original artwork | GPL-2.0-or-later, unless expressly stated otherwise. |
+| Microsoft, .NET, MSYS2 and other third-party components | Their own licenses and redistribution terms; see `installer/THIRD_PARTY.txt` and installed notices. |
 
-This is a development candidate; verify rights to original artwork and contributions, dependency licence compatibility, and actual binary redistribution obligations before a public release. No restrictions on rights granted under the GPL are imposed by this document.
+Copyright (c) 2026 Zele-Tech for original Z-Passage contributions. Earlier GPL permissions remain valid. The additional MIT option for original Manager code permits its use with separately licensed Microsoft runtime components; it does not grant rights to Microsoft code or change the HMI engine license. The Manager launches the native HMI executable as a separate process; they exchange settings and status through process arguments and external files. Both programs' source is supplied. This is not a legal determination about all possible combinations.
+
+Third-party artwork and marks retain their respective rights. Google sign-in artwork is identified in `branding/GoogleSignIn-PROVENANCE.txt` and remains subject to Google's branding rules. No endorsement by TigerVNC, Google or Microsoft is implied.
+
+The distributor must retain notices, provide matching corresponding source where required, and comply with applicable redistribution conditions. No additional restriction on MIT or GPL rights is imposed by this document.

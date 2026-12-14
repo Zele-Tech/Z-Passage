@@ -48,11 +48,12 @@ def main():
     a=p.parse_args()
     manifest=json.loads(Path(__file__).with_name("Verified-Dependency-Sources.json").read_text())
     project=Path(__file__).resolve().parents[1]
-    configured=os.environ.get("ZPASSAGE_DEPENDENCY_SOURCES")
-    candidates=[Path(configured)] if configured else [project.parent/"Dependency-Sources", project/"Dependency-Sources"]
-    root=next((d for d in candidates if d.is_dir()),None)
-    if root is None:
-        raise ValueError("Dependency-Sources folder not found. Extract this complete project next to Dependency-Sources inside PRIVATE-COMPLETE, or set ZPASSAGE_DEPENDENCY_SOURCES.")
+    local=os.environ.get("LOCALAPPDATA")
+    if not local:
+        raise ValueError("LOCALAPPDATA missing")
+    root=Path(local)/"Zele-Tech"/"Z-Passage"/"Dependency-Sources"
+    if not root.is_dir():
+        raise ValueError("Verified dependency cache not found. Run the build preflight.")
     inv=json.loads(a.inventory.read_text(encoding="utf-8-sig"))
     packages={x["msys2_package"] for x in inv["files"] if "msys2_package" in x}
     if any("review_required" in x for x in inv["files"]): raise ValueError("Unresolved native DLL")

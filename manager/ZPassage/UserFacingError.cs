@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT OR GPL-2.0-or-later
 namespace ZPassage;
 
 // Only application-authored, already localized messages may be shown verbatim.

@@ -43,3 +43,26 @@ test("only a verified Google identity can retrieve its stable, private account k
   assert.deepEqual(key, Buffer.from(await (await fetch(await token({ iat: now - 2 }))).arrayBuffer()));
   assert.notDeepEqual(key, Buffer.from(await (await fetch(await token({ sub: "102" }))).arrayBuffer()));
 });
+
+// Exercise the real default Google key fetch path without network access.
+test('manual redirects fail closed before processing Google keys', async () => {
+  const original = globalThis.fetch;
+  const encode = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  const now = Math.floor(Date.now()/1000);
+  const env = {GOOGLE_DESKTOP_CLIENT_ID:'fixture.apps.googleusercontent.com', Z_PASSAGE_PASSWORD_ROOT_V1:Buffer.alloc(32,1).toString('base64url')};
+  const token=encode({alg:'RS256',kid:'redirect-fixture'})+'.'+encode({sub:'1',aud:env.GOOGLE_DESKTOP_CLIENT_ID,iss:'accounts.google.com',iat:now-1,exp:now+60})+'.'+Buffer.alloc(256,1).toString('base64url');
+  let calls=0;
+  try {
+    for (const status of [301,302,303,307,308]) {
+      globalThis.fetch=async (url,options) => {
+        calls++;
+        assert.equal(url,'https://www.googleapis.com/oauth2/v3/certs');
+        assert.equal(options.redirect,'manual');
+        return new Response(null,{status,headers:{Location:'https://example.invalid/never-follow'}});
+      };
+      const response=await keyService().fetch(new Request('https://keys.example.test/v1/key',{method:'POST',headers:{Authorization:'Bearer '+token}}),env);
+      assert.equal(response.status,503);
+    }
+    assert.equal(calls,5);
+  } finally {globalThis.fetch=original;}
+});

@@ -9,9 +9,9 @@ pack = load('Pack-InstallerSource')
 class PublicSourceTests(unittest.TestCase):
     def test_excludes_private_development_material(self):
         with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp)/R.name; shutil.copytree(R, root, ignore=shutil.ignore_patterns('bin','obj','__pycache__','.git','work','build','installer_output','credentials','secrets'))
+            root=Path(temp)/R.name; shutil.copytree(R, root, ignore=shutil.ignore_patterns('bin','obj','__pycache__','.git','work','build','installer_output','credentials','secrets','Dependency-Sources','Private-Materials'))
             marker=uuid.uuid4().hex
-            for name in ['docs/INTERNAL-NOTES.md','NASTAVI_OVDJE.md','START_OVDJE_ZA_CHATGPT.md','legacy/private.txt','private-handoff/notes.txt','credentials/google-oauth.production.json']:
+            for name in ['docs/INTERNAL-NOTES.md','NASTAVI_OVDJE.md','START_OVDJE_PRIVATNO.md','legacy/private.txt','private-handoff/notes.txt','credentials/google-oauth.production.json']:
                 p=root/name; p.parent.mkdir(parents=True,exist_ok=True); p.write_text(marker)
             out=Path(temp)/'public.zip'; pack.pack(root,out)
             with zipfile.ZipFile(out) as z:

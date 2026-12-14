@@ -34,7 +34,7 @@ Only connect to equipment you are authorized to access. Z-Passage is a remote vi
 
 ## License and credits
 
-Original contributions: GPL-2.0-or-later. See [LICENSE](LICENSE), [COPYRIGHT.md](COPYRIGHT.md), [engine notices](engine-source/FORK_CHANGES.md) and [third-party notices](installer/THIRD_PARTY.txt). Upstream: [TigerVNC](https://github.com/TigerVNC/tigervnc). Third-party components and marks retain their respective terms. Z-Passage is independent and not endorsed by TigerVNC or Google.
+Original Manager source: MIT OR GPL-2.0-or-later. The TigerVNC-derived HMI retains its GPL and upstream terms; other original contributions remain GPL-2.0-or-later unless specified otherwise. See [LICENSE-MIT.txt](LICENSE-MIT.txt), [LICENSE](LICENSE), [COPYRIGHT.md](COPYRIGHT.md), [engine notices](engine-source/FORK_CHANGES.md) and [third-party notices](installer/THIRD_PARTY.txt). Upstream: [TigerVNC](https://github.com/TigerVNC/tigervnc). Third-party components and marks retain their respective terms. Z-Passage is independent and not endorsed by TigerVNC or Google.
 
 Developed by Ivan Zelenika — Zele-Tech.
 

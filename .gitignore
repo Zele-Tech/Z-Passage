@@ -47,7 +47,7 @@ private-handoff/
 # Extra local-only material
 /legacy/
 /NASTAVI_OVDJE.md
-/START_OVDJE_ZA_CHATGPT.md
+/START_OVDJE_ZA_*.md
 /release-staging/
 *.exe
 *.dll
@@ -76,6 +76,7 @@ node_modules/
 !/docs/RELEASE_CHECKLIST.md
 !/docs/site/
 !/docs/site-integration/
+!/docs/site-hr-en/
 
 # Local release inputs and evidence (never commit)
 /Dependency-Sources/

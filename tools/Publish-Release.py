@@ -155,6 +155,9 @@ def verify_build_notices(args, source, target):
         if len(archives) != 1:
             raise ValueError('Missing unambiguous build source archive: ' + rid)
         verify_source(archives[0])
+        for audit in ('Verified-Source-Hashes.json','Runtime-Notice-Hashes.json','Microsoft-Runtime-Terms.txt','Supplemental-Notices.json','PAYLOAD-INVENTORY.json'):
+            if not (notices/audit).is_file():
+                raise ValueError('Missing technical distribution audit: '+rid+'/'+audit)
         sidecar = installer.with_name(installer.name + '.sha256')
         if not sidecar.is_file():
             raise ValueError('Missing original installer SHA256 sidecar: ' + installer.name)
@@ -167,15 +170,23 @@ def verify_build_notices(args, source, target):
 def verify_dependency_archive(path, target):
     if path is None or path.name != f'Z-Passage-V{target}-Dependency-Source.zip':
         raise ValueError('Provide reviewed, version-matched dependency source archive')
-    if path.resolve().is_relative_to(ROOT) or path.is_symlink():
-        raise ValueError('Keep dependency source archive outside checkout')
+    if path.is_symlink() or (path.resolve().is_relative_to(ROOT) and path.resolve().parent != ROOT/'installer_output'):
+        raise ValueError('Keep dependency source archive outside checkout or in excluded installer_output')
     with ZipFile(path) as archive:
         if not archive.namelist() or archive.testzip() is not None:
             raise ValueError('Invalid dependency source archive')
         for name in archive.namelist():
             if '\\' in name or name.startswith('/') or '..' in name.split('/') or ':' in name:
                 raise ValueError('Unsafe dependency source archive path')
-    # Archive completeness and redistribution rights are a separate human audit.
+        manifest = json.loads((ROOT/'tools/Verified-Dependency-Sources.json').read_text())['sources']
+        expected = {k:h for row in manifest for k,h in ((row['file'],row['sha256']), (row['file']+'.sig',row['signature_sha256']))}
+        if len(expected)!=38 or set(archive.namelist())!=set(expected)|{'SHA256SUMS.txt'} or len(archive.namelist())!=39:
+            raise ValueError('Missing, duplicate or unexpected dependency archive entries')
+        for name,h in expected.items():
+            with archive.open(name) as stream:
+                if hashlib.file_digest(stream,'sha256').hexdigest()!=h:
+                    raise ValueError('Dependency source hash mismatch: '+name)
+    # Redistribution rights and static-link source completeness still require review.
 
 
 def r2_command(args, op, key):
@@ -221,7 +232,9 @@ def publish(args, directory, target, source, manifest):
     if json.loads(metadata)['isPrivate']:
         raise ValueError('The GitHub download and corresponding source repository must be public')
     tag = 'v' + target
-    files = [directory / asset['filename'] for asset in manifest['assets']] + [source, args.dependency_source]
+    # GitHub uses the original build display names; R2 uses the canonical manifest names.
+    # Main has verified the original installer bytes against the signed manifest.
+    files = [args.arm64, args.x64, source, args.dependency_source]
     with tempfile.TemporaryDirectory(prefix='zp-publish-') as temp:
         staging = Path(temp)
         before = staging / 'previous'
