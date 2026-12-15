@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.18 (V1.00.18)
+
+- Maintenance release to exercise the end-to-end update path from V1.00.17.
+- No intended application behavior changes; retains the compact updater, background downloads and existing safeguards.
+
 ## 1.0.17 (V1.00.17)
 
 - Fixed update downloads being cancelled and losing their install-ready state when the update dialog is closed.

@@ -6,7 +6,7 @@
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <RootNamespace>ZPassage</RootNamespace>
     <AssemblyName>Z-Passage</AssemblyName>
-    <Version>1.0.17</Version>
+    <Version>1.0.18</Version>
     <Product>Z-Passage</Product>
     <Title>Z-Passage</Title>
     <Description>Industrial remote access</Description>
