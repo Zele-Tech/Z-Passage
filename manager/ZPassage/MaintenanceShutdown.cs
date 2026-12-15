@@ -4,10 +4,12 @@ using System.Runtime.InteropServices;
 
 namespace ZPassage;
 
-// Only shutdown notifications, never activation, minimize, restore or geometry.
+// Shutdown and resume notifications; never activation, minimize, restore or geometry.
 internal sealed class MaintenanceShutdown : IDisposable
 {
     private const uint WmQueryEndSession = 0x0011, WmEndSession = 0x0016;
+    private const uint WmPowerBroadcast = 0x0218, PbtApmResumeAutomatic = 0x0012;
+    internal event Action? Resumed;
     private static readonly nuint SubclassId = 0x5a46;
     private readonly nint hwnd;
     private readonly Action requestExit;
@@ -26,6 +28,13 @@ internal sealed class MaintenanceShutdown : IDisposable
     private nint WndProc(nint h, uint message, nuint wp, nint lp, nuint id, nuint data)
     {
         if (!disposed) {
+            // Only the automatic resume broadcast; the subsequent user-resume message is redundant.
+            // Forward all power messages to Windows/WinUI and never bring the window to the foreground.
+            if (message == WmPowerBroadcast && wp == PbtApmResumeAutomatic)
+            {
+                try { Resumed?.Invoke(); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine("Update resume: " + ex.GetType().Name); }
+            }
             // QUERY is not permission to close: another application may cancel shutdown.
             if (message == WmQueryEndSession) return 1;
             if (message == shutdownMessage || (message == WmEndSession && wp != 0)) {

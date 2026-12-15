@@ -4,6 +4,7 @@
     <Compile Include="../ZPassage/AppearancePreferences.cs" Link="AppearancePreferences.cs" />
     <Compile Include="../ZPassage/ViewerPreferences.cs" Link="ViewerPreferences.cs" />
     <Compile Include="../ZPassage/StartupSettings.cs" Link="StartupSettings.cs" />
+    <Compile Include="../ZPassage/UpdateCheckSchedule.cs" Link="UpdateCheckSchedule.cs" />
     <Compile Include="../ZPassage/UpdateRelease.cs" Link="UpdateRelease.cs" />
     <Compile Include="../ZPassage/UpdateDownload.cs" Link="UpdateDownload.cs" />
     <Compile Include="../ZPassage/UiLanguage.cs" Link="UiLanguage.cs" />

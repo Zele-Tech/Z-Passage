@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.19 (V1.00.19)
+
+- Check for updates automatically at startup and hourly instead of every 24 hours; retry failed checks after five minutes.
+- Request a prompt update check when Windows resumes or reports restored internet connectivity, coalescing overlapping events and deferring while a transfer or installation is in progress.
+- Keep automatic checks silent and respect the existing automatic-check preference, signed feed verification and active-HMI installation safeguards.
+
 ## 1.0.18 (V1.00.18)
 
 - Maintenance release to exercise the end-to-end update path from V1.00.17.

@@ -14,6 +14,7 @@ try
     foreach (string ip in new[] { "192.168.1", "256.1.2.3", "192..1.1", "192.168.1.1.1", "0x7f.0.0.1", "2130706433", "192.168.1.-1", "1.2.3.4:5900", "" })
         Check(!PlcProfile.TryNormalizeAddress(ip,out _), "reject malformed IP: " + ip);
     Check(new AdvancedViewerPreferences().Arguments().Contains("-Maximize=0") && new AdvancedViewerPreferences { StartMaximized=true }.Arguments().Contains("-Maximize=1"), "maximized Windows preference is independent of fullscreen");
+    UpdateScheduleTests.Run();
     await UpdateReleaseTests.RunAsync(root);
     foreach (var language in UiLanguage.Codes.Where(c => c != "system")) {
         const string raw = "PRIVATE_EXCEPTION_FIXTURE";

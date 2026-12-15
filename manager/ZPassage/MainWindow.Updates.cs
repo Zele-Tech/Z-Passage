@@ -2,10 +2,14 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Windows.Networking.Connectivity;
 namespace ZPassage;
 public sealed partial class MainWindow
 {
-    private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromHours(24) };
+    // The timer only checks a local deadline; it does not poll the network every tick.
+    private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private readonly UpdateCheckSchedule updateSchedule = new();
+    private bool updateChecksStarted, updateNetworkSubscribed, updateInternetAvailable;
     private readonly DispatcherTimer updateIdleTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly CancellationTokenSource updateLifetime = new();
     private UpdateAsset? availableUpdate, cancelledUpdate;
@@ -21,16 +25,70 @@ public sealed partial class MainWindow
         Version.Parse(typeof(MainWindow).Assembly.GetName().Version!.ToString(3));
     private void StartUpdateChecks()
     {
-        updateTimer.Tick += (_, _) => { if (UpdateFeed.AutoEnabled(store)) _ = CheckUpdatesAsync(); };
+        if (updateChecksStarted) return;
+        updateChecksStarted = true;
+        updateTimer.Tick += (_, _) =>
+        {
+            if (!updateNetworkSubscribed) ObserveUpdateNetwork(); // Local fallback if notification registration failed.
+            RunDueUpdateCheck();
+        };
+        maintenance.Resumed += UpdateSystemResumed;
+        updateInternetAvailable = ReadUpdateInternetAvailability();
+        try
+        {
+            NetworkInformation.NetworkStatusChanged += UpdateNetworkChanged;
+            updateNetworkSubscribed = true;
+            // Close the gap between the initial snapshot and event registration.
+            ObserveUpdateNetwork();
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine("Update network notifications: " + ex.GetType().Name); }
         updateIdleTimer.Tick += async (_, _) =>
         {
             try { await TryAutomaticInstallAsync(); }
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine("Auto update: " + ex.GetType().Name); }
         };
         updateTimer.Start(); updateIdleTimer.Start();
-        if (UpdateFeed.AutoEnabled(store)) _ = CheckUpdatesAsync();
+        RunDueUpdateCheck();
     }
-    private void StopUpdateChecks() { updateTimer.Stop(); updateIdleTimer.Stop(); updateLifetime.Cancel(); }
+    private void StopUpdateChecks()
+    {
+        updateChecksStarted = false;
+        updateTimer.Stop(); updateIdleTimer.Stop();
+        maintenance.Resumed -= UpdateSystemResumed;
+        if (updateNetworkSubscribed)
+        {
+            try { NetworkInformation.NetworkStatusChanged -= UpdateNetworkChanged; }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine("Update network unsubscribe: " + ex.GetType().Name); }
+            updateNetworkSubscribed = false;
+        }
+        updateLifetime.Cancel();
+    }
+    private static bool ReadUpdateInternetAvailability()
+    {
+        try { return NetworkInformation.GetInternetConnectionProfile()?.GetNetworkConnectivityLevel() == NetworkConnectivityLevel.InternetAccess; }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine("Update connectivity: " + ex.GetType().Name); return false; }
+    }
+    private void UpdateNetworkChanged(object sender) => DispatcherQueue.TryEnqueue(ObserveUpdateNetwork);
+    private void ObserveUpdateNetwork()
+    {
+        if (!updateChecksStarted || !ready || exiting) return;
+        bool online = ReadUpdateInternetAvailability();
+        bool restored = online && !updateInternetAvailable;
+        updateInternetAvailable = online;
+        if (restored) RequestAutomaticUpdateCheck();
+    }
+    private void UpdateSystemResumed() => DispatcherQueue.TryEnqueue(RequestAutomaticUpdateCheck);
+    private void RequestAutomaticUpdateCheck()
+    {
+        if (!updateChecksStarted || !ready || exiting || !UpdateFeed.AutoEnabled(store)) return;
+        updateSchedule.RequestImmediate(Environment.TickCount64);
+        RunDueUpdateCheck();
+    }
+    private void RunDueUpdateCheck()
+    {
+        if (!updateChecksStarted || !ready || exiting || checkingUpdate || downloadingUpdate || installingUpdate) return;
+        if (updateSchedule.IsDue(Environment.TickCount64) && UpdateFeed.AutoEnabled(store)) _ = CheckUpdatesAsync();
+    }
     private void SetUpdateOffer(UpdateAsset? asset)
     {
         if (availableUpdate != asset)
@@ -61,11 +119,13 @@ public sealed partial class MainWindow
     private bool DownloadCancelled(UpdateAsset asset) => cancelledUpdate == asset || UpdateFeed.DownloadCancelled(store, asset);
     private async Task<string> CheckUpdatesAsync()
     {
-        if (checkingUpdate || installingUpdate || downloadingUpdate) return T("Provjera je u tijeku.", "Checking for updates.");
-        if (!UpdateFeed.Configured) { SetUpdateOffer(null); return T("Izvor ažuriranja još nije aktiviran.", "Update service is not configured."); }
+        if (!ready || exiting || checkingUpdate || installingUpdate || downloadingUpdate) return T("Provjera je u tijeku.", "Checking for updates.");
         checkingUpdate = true;
+        updateSchedule.Begin(Environment.TickCount64);
+        bool succeeded = false;
         try
         {
+            if (!UpdateFeed.Configured) { SetUpdateOffer(null); return T("Izvor ažuriranja još nije aktiviran.", "Update service is not configured."); }
             var asset = await UpdateFeed.CheckAsync(InstalledUpdateVersion, updateLifetime.Token);
             if (!ready) return "";
             SetUpdateOffer(asset);
@@ -78,6 +138,7 @@ public sealed partial class MainWindow
                 updateDownloadFailed = false;
             }
             updateStatus = "";
+            succeeded = true;
             return asset is null ? T("Nema novih ažuriranja.", "No updates available.") : T("Dostupno je ažuriranje.", "Update available.");
         }
         catch (Exception ex)
@@ -88,6 +149,7 @@ public sealed partial class MainWindow
         }
         finally
         {
+            updateSchedule.Complete(Environment.TickCount64, succeeded);
             checkingUpdate = false;
             if (ready) RefreshUpdateButton();
             if (ready && UpdateFeed.AutoEnabled(store) && UpdateFeed.AutoDownloadEnabled(store) && availableUpdate is { } offered && verifiedUpdatePath is null && !updateDownloadFailed && !DownloadCancelled(offered))
